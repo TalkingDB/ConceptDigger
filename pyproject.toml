@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "concept-digger"
-version = "0.1.0"
+version = "0.2.0"
 description = "Digs DBpedia categories into a cached graph of pages, synonyms and Wikipedia abstracts."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -12,10 +12,14 @@ license = "AGPL-3.0-only"
 license-files = ["LICENCE-AGPL-3.0.txt"]
 # What the package needs to be imported as a library (concept_digger.dig, .graph_store, ...);
 # the HTTP service adds the `server` extra.
+# sentence-transformers brings torch: install the CPU build first (requirements.txt and the
+# Dockerfile point pip at https://download.pytorch.org/whl/cpu), or pip pulls the CUDA one.
 dependencies = [
     "fastapi>=0.115,<1.0",
     "httpx>=0.27,<1.0",
     "networkx>=3.3,<4.0",
+    "numpy>=1.26,<3",
+    "sentence-transformers>=3.0,<7",
 ]
 
 [project.optional-dependencies]

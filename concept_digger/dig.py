@@ -9,7 +9,7 @@ categories are being *returned*, since a category might still contain pages
 deeper down that should be returned.
 """
 import logging
-from typing import Any, Dict, Iterable, List, Literal, Set, Tuple
+from typing import Any, Dict, Iterable, List, Literal, Optional, Set, Tuple
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
@@ -18,6 +18,7 @@ from .category import wikipedia_entity_url
 from .config import settings
 from .graph_store import GraphStore
 from .hydration import HydrationService, SparqlBudget
+from .relevance import RelevanceFilter, SeedRelevance, default_filter
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +54,36 @@ class DigResponse(BaseModel):
     )
 
 
+class AbstractBudget:
+    """Wikipedia abstracts one /dig may still fetch (ABSTRACTS_PER_REQUEST), shared by the
+    relevance scoring during traversal and the top-up after it."""
+
+    def __init__(self, limit: int):
+        self.remaining = limit
+
+
+async def _relevant_children(
+    hydration: HydrationService,
+    store: GraphStore,
+    relevance: SeedRelevance,
+    children: List[str],
+    abstracts: AbstractBudget,
+) -> List[str]:
+    """The children that are on-topic for the seed, in their original order. Pages are scored
+    with their abstract, so those are fetched first while the dig's abstract budget lasts;
+    past it, or during a Wikipedia outage, pages are scored on their title alone."""
+    if not children:
+        return []
+    pages = [c for c in children if not c.startswith("Category:")]
+    if pages and hydration.wikipedia_client is not None and abstracts.remaining > 0:
+        report = await hydration.hydrate_abstracts(pages, limit=abstracts.remaining)
+        abstracts.remaining -= report.requested
+        if report.stopped:  # Wikipedia is down: don't wait out its timeouts at every category
+            abstracts.remaining = 0
+    kept = await relevance.keep({c: store.abstract(c) for c in children})
+    return [c for c in children if c in kept]
+
+
 async def _enumerate_descendants(
     hydration: HydrationService,
     store: GraphStore,
@@ -64,14 +95,17 @@ async def _enumerate_descendants(
     budget: SparqlBudget,
     seed: str,
     collected: List[Tuple[str, str]],
+    relevance: SeedRelevance,
+    abstracts: AbstractBudget,
 ) -> None:
     if not store.is_structure_hydrated(node):
         await hydration.hydrate_category_structure(node, budget)
 
-    children = store.children(node)
+    all_children = store.children(node)
+    children = await _relevant_children(hydration, store, relevance, all_children, abstracts)
     logger.info(
-        "dig progress: %s depth=%s/%s children=%s collected=%s sparql=%s",
-        node, cur_depth, max_depth, len(children), len(collected), budget.used,
+        "dig progress: %s depth=%s/%s children=%s relevant=%s collected=%s sparql=%s",
+        node, cur_depth, max_depth, len(all_children), len(children), len(collected), budget.used,
     )
 
     for child in children:
@@ -84,7 +118,7 @@ async def _enumerate_descendants(
             if cur_depth < max_depth:
                 await _enumerate_descendants(
                     hydration, store, child, cur_depth + 1, max_depth,
-                    return_categories, return_pages, budget, seed, collected,
+                    return_categories, return_pages, budget, seed, collected, relevance, abstracts,
                 )
         else:
             if return_pages:
@@ -120,7 +154,12 @@ async def run_dig(
     items: List[DigItem],
     budget: SparqlBudget,
     fixed: bool,
+    relevance: Optional[RelevanceFilter] = None,
 ) -> DigResponse:
+    """Dig each seed, keeping only what is relevant to it. `relevance` defaults to the
+    process-wide filter with the benchmarked model; the filter itself is not optional."""
+    relevance = relevance or default_filter()
+    abstracts = AbstractBudget(settings.abstracts_per_request)
     matched_legacy: Set[str] = set()
     matched_fixed: Set[Tuple[str, str]] = set()
 
@@ -153,9 +192,16 @@ async def run_dig(
 
         logger.info("dig started: seed=%s max_depth=%s", seed_category, max_depth)
         collected: List[Tuple[str, str]] = []
+        seed_relevance = relevance.for_seed(seed_category)
         await _enumerate_descendants(
             hydration, store, seed_category, 0, max_depth,
-            return_categories, return_pages, budget, seed_category, collected,
+            return_categories, return_pages, budget, seed_category, collected, seed_relevance,
+            abstracts,
+        )
+        logger.info(
+            "dig relevance: seed=%s kept=%d dropped=%d",
+            seed_category, len(seed_relevance.decided) - seed_relevance.dropped,
+            seed_relevance.dropped,
         )
 
         if fixed:
@@ -167,11 +213,12 @@ async def run_dig(
     for uri in all_uris:
         if not store.is_synonyms_hydrated(uri):
             await hydration.hydrate_synonyms(uri, budget)
-    # Abstracts don't affect /dig's output or status: a Wikipedia outage only
-    # leaves those nodes un-hydrated, and the next /dig or /hydrate-abstracts
-    # call retries them. Capped, so a dig over a large uncached root does not
-    # outlive gateway timeouts; /hydrate-abstracts fetches the rest.
-    await hydration.hydrate_abstracts(all_uris, limit=settings.abstracts_per_request)
+    # Abstracts don't affect /dig's status: a Wikipedia outage only means pages
+    # are scored on their title, and the next /dig or /hydrate-abstracts call
+    # retries them. Capped (shared with the scoring above), so a dig over a large
+    # uncached root does not outlive gateway timeouts; /hydrate-abstracts fetches the rest.
+    if abstracts.remaining > 0:
+        await hydration.hydrate_abstracts(all_uris, limit=abstracts.remaining)
 
     logger.info(
         "dig batch finished: seeds=%d matched=%d sparql_calls_used=%d",

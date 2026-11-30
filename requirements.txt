@@ -1,2 +1,4 @@
+# CPU-only torch (for sentence-transformers): the default PyPI wheel on Linux bundles CUDA (GBs)
+--extra-index-url https://download.pytorch.org/whl/cpu
 # The package and its dependencies, from pyproject.toml (with the server extra: uvicorn)
 -e .[server]

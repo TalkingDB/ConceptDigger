@@ -13,6 +13,7 @@ from starlette.datastructures import State
 
 from concept_digger.graph_store import GraphStore
 from concept_digger.hydration import HydrationService
+from tests.relevance_stubs import KeepAllRelevance
 from concept_digger.main import app
 from tests import reporting
 from tests.live_harness import (
@@ -95,6 +96,7 @@ async def offline_api(tmp_path):
     local_app.state = State()
     local_app.state.store = store
     local_app.state.hydration = HydrationService(store, _ForbiddenSparqlClient(), http_client)
+    local_app.state.relevance = KeepAllRelevance()
     local_app.state.http_client = http_client
     async with httpx.AsyncClient(transport=ASGITransport(app=local_app), base_url="http://test") as client:
         yield client

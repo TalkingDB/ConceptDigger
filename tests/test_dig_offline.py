@@ -12,6 +12,7 @@ from starlette.datastructures import State
 
 from concept_digger.graph_store import GraphStore
 from concept_digger.hydration import HydrationService
+from tests.relevance_stubs import KeepAllRelevance
 from concept_digger.main import app
 from concept_digger.sparql_client import SparqlTransientError
 
@@ -70,6 +71,7 @@ async def stub_api(tmp_path, request):
     local_app.state = State()
     local_app.state.store = store
     local_app.state.hydration = HydrationService(store, sparql, http_client)
+    local_app.state.relevance = KeepAllRelevance()
     local_app.state.http_client = http_client
     async with httpx.AsyncClient(transport=ASGITransport(app=local_app), base_url="http://test") as client:
         yield client

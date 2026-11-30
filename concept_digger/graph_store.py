@@ -134,6 +134,11 @@ class GraphStore:
     def is_abstract_hydrated(self, uri: str) -> bool:
         return self.graph.has_node(uri) and self.graph.nodes[uri].get("abstract_hydrated", False)
 
+    def abstract(self, uri: str) -> Optional[str]:
+        if not self.graph.has_node(uri):
+            return None
+        return self.graph.nodes[uri].get("abstract")
+
     def set_abstract(self, uri: str, abstract: Optional[str], fetched_at: str) -> None:
         node = self.graph.nodes[uri]
         node["abstract"] = abstract
