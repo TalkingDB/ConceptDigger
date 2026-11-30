@@ -5,6 +5,7 @@ from starlette.datastructures import State
 
 from concept_digger.graph_store import GraphStore
 from concept_digger.hydration import HydrationService
+from tests.relevance_stubs import KeepAllRelevance
 from concept_digger.main import app
 from concept_digger.sparql_client import SparqlTransientError
 
@@ -70,6 +71,7 @@ async def dig(tmp_path, stub, categories=None, store=None):
     test_app.state.store = store
     test_app.state.http_client = http
     test_app.state.hydration = HydrationService(store, stub, http)
+    test_app.state.relevance = KeepAllRelevance()
 
     try:
         async with httpx.AsyncClient(

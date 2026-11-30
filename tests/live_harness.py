@@ -32,6 +32,7 @@ from concept_digger.config import settings
 from concept_digger.dig import DigResponse
 from concept_digger.graph_store import GraphStore
 from concept_digger.hydration import HydrationService
+from concept_digger.relevance import default_filter
 from concept_digger.main import app
 from concept_digger.sparql_client import SparqlClient, SparqlTransientError
 
@@ -299,6 +300,7 @@ class LiveStack:
         self.app.state = State()
         self.app.state.store = self.store
         self.app.state.hydration = self.hydration
+        self.app.state.relevance = default_filter()  # the real model: live tests are end to end
         self.app.state.http_client = self.http
         self.api = httpx.AsyncClient(
             transport=ASGITransport(app=self.app), base_url="http://concept-digger.test", timeout=None

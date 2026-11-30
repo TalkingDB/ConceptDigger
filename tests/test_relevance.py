@@ -1,0 +1,207 @@
+"""
+The /dig relevance filter (concept_digger/relevance.py).
+
+The first group runs the scoring logic on a fake model with hand-made vectors. The second loads
+the real benchmarked model (downloaded from Hugging Face on first use, then cached) and checks
+it on clear-cut cases taken from the gpt-4.1 labels used to choose it, and that a /dig prunes
+an off-topic subtree end to end.
+"""
+from __future__ import annotations
+
+import copy
+
+import httpx
+import numpy as np
+import pytest
+from httpx import ASGITransport
+from starlette.datastructures import State
+
+from concept_digger import relevance as rel
+from concept_digger.graph_store import GraphStore
+from concept_digger.hydration import HydrationService
+from concept_digger.main import app
+
+
+# --------------------------------------------------------------------------- fake model
+
+
+class FakeModel:
+    """Encodes a text to the vector registered for its first word (unit length)."""
+
+    def __init__(self, vectors):
+        self.vectors = {k: np.asarray(v, dtype=np.float32) for k, v in vectors.items()}
+        self.calls = 0
+
+    def encode(self, texts, **_):
+        self.calls += 1
+        out = []
+        for t in texts:
+            v = self.vectors[t.split()[0].rstrip(".")]
+            out.append(v / np.linalg.norm(v))
+        return np.vstack(out)
+
+
+def fake_filter(threshold=0.5):
+    return rel.RelevanceFilter(
+        model=FakeModel({
+            "Food": [1, 0, 0], "Spices": [1, 0.2, 0], "Salt": [0.9, 0.3, 0],
+            "Tomato": [0.2, 1, 0], "Television": [0, 0, 1],
+        }),
+        threshold=threshold,
+    )
+
+
+async def test_anchor_comes_from_the_seed_title_and_its_first_children():
+    seed = fake_filter().for_seed("Category:Food")
+    kept = await seed.keep({"Category:Spices": None, "Salt": None})
+    assert kept == {"Category:Spices", "Salt"}
+    expected = rel._unit(rel._unit(np.array([1, 0, 0.0])) + rel._unit(
+        np.mean([rel._unit(np.array([1, 0.2, 0])), rel._unit(np.array([0.9, 0.3, 0]))], axis=0)))
+    assert np.allclose(seed.anchor, expected, atol=1e-6)
+
+
+async def test_nodes_below_the_threshold_are_dropped():
+    seed = fake_filter().for_seed("Category:Food")
+    await seed.keep({"Category:Spices": None, "Salt": None})
+    kept = await seed.keep({"Tomato_shortage": None, "Television_show": None, "Salt": None})
+    assert kept == {"Salt"}
+    assert seed.dropped == 2
+    assert seed.scores["Television_show"] < rel.THRESHOLD
+
+
+async def test_a_node_is_scored_once_per_seed_and_encoded_once_per_process():
+    filt = fake_filter()
+    seed = filt.for_seed("Category:Food")
+    await seed.keep({"Salt": None})
+    calls = filt.model.calls
+    await seed.keep({"Salt": None})
+    await filt.for_seed("Category:Food").keep({"Salt": None})
+    assert filt.model.calls == calls  # every text (seed title included) came from the cache
+
+
+def test_node_text_reads_pages_with_their_abstract_and_categories_by_title():
+    assert rel.node_text("Black_pepper", "Black pepper is a flowering vine.") == \
+        "Black pepper. Black pepper is a flowering vine."
+    assert rel.node_text("Category:Spices", "ignored") == "Spices"
+    assert rel.node_text("Salt") == "Salt"
+    assert len(rel.node_text("X", "a" * 1000)) == len("X. ") + rel.ABSTRACT_CHARS
+
+
+def test_the_model_and_threshold_are_fixed_in_code():
+    # Chosen together by benchmark (docs/relevance-filter.md); not read from the environment.
+    assert rel.MODEL_NAME == "BAAI/bge-base-en-v1.5"
+    assert rel.MODEL_REVISION
+    assert 0 < rel.THRESHOLD < 1
+
+
+# --------------------------------------------------------------------------- real model
+
+
+@pytest.fixture(scope="module")
+def real_filter():
+    return rel.default_filter()
+
+
+NOBLE_GASES_CHILDREN = {
+    "Helium": "Helium is a chemical element; it has symbol He and atomic number 2. It is a colorless, "
+              "odorless, non-toxic, inert, monatomic gas and the first in the noble gas group.",
+    "Neon": "Neon is a chemical element; it has symbol Ne and atomic number 10. It is the second "
+            "noble gas in the periodic table.",
+    "Argon": "Argon is a chemical element; it has symbol Ar and atomic number 18. It is in group 18 "
+             "of the periodic table and is a noble gas.",
+    "Category:Xenon": None,
+    "Category:Krypton": None,
+}
+
+
+async def test_real_model_keeps_the_seeds_direct_children_and_drops_clear_drift(real_filter):
+    seed = real_filter.for_seed("Category:Noble_gases")
+    # direct children are always kept, even "Krypton" (also Superman's planet) with no abstract
+    assert await seed.keep(NOBLE_GASES_CHILDREN) == set(NOBLE_GASES_CHILDREN)
+    kept = await seed.keep({
+        "Radon": "Radon is a chemical element; it has symbol Rn and atomic number 86. It is a "
+                 "radioactive noble gas.",
+        "Liquid_helium": None,
+        "Shinji_Ikari": None,
+        "Kal-El": None,
+        "Category:Argentine_footballers": None,
+    })
+    assert kept == {"Radon", "Liquid_helium"}
+
+
+async def test_real_model_on_food_ingredients_drift(real_filter):
+    # Off-topic nodes from the gpt-4.1-labelled Food_ingredients dig. The filter is tuned to
+    # keep >= 90% of relevant nodes, so it only drops clear drift like these; lookalikes such
+    # as "Category:Salt_researchers" still pass (see docs/relevance-filter.md).
+    seed = real_filter.for_seed("Category:Food_ingredients")
+    await seed.keep({
+        "Category:Condiments": None, "Category:Cooking_oils": None, "Category:Edible_fruits": None,
+        "Category:Leavening_agents": None, "Category:Sauces": None, "Category:Food_additives": None,
+    })
+    kept = await seed.keep({
+        "Baking_powder": "Baking powder is a dry chemical leavening agent, a mixture of a carbonate "
+                         "or bicarbonate and a weak acid, used for increasing the volume of batters.",
+        "Olive_oil": "Olive oil is a liquid fat obtained by pressing whole olives and is commonly "
+                     "used in cooking.",
+        "The_High_Fructose_Adventures_of_Annoying_Orange": "The High Fructose Adventures of "
+            "Annoying Orange is an American animated television series based on a web series.",
+        "Picklesburgh": "Picklesburgh is an annual pickle-themed festival held in Pittsburgh, "
+                        "Pennsylvania.",
+    })
+    assert kept == {"Baking_powder", "Olive_oil"}
+
+
+class TreeSparql:
+    """Offline SPARQL stand-in serving a fixed category tree."""
+
+    TREE = {
+        "Category:Noble_gases": (["Category:Helium", "Category:Krypton"], ["Argon", "Xenon"]),
+        "Category:Helium": ([], ["Helium", "Liquid_helium"]),
+        # a clearly unrelated subcategory two levels down, standing in for a drifting subtree
+        "Category:Krypton": (["Category:Argentine_footballers"], ["Krypton", "Kal-El"]),
+        "Category:Argentine_footballers": ([], ["Lionel_Messi", "Diego_Maradona"]),
+    }
+
+    async def ask_category_exists(self, client, name):
+        return name in self.TREE
+
+    async def fetch_subcategories(self, client, name):
+        return self.TREE.get(name, ([], []))[0]
+
+    async def fetch_member_articles(self, client, name):
+        return self.TREE.get(name, ([], []))[1]
+
+    async def fetch_labels(self, client, name):
+        return [name.replace("Category:", "").replace("_", " ")]
+
+    async def fetch_alt_names(self, client, name):
+        return []
+
+    async def fetch_redirect_sources(self, client, name):
+        return []
+
+    async def fetch_disambiguation_sources(self, client, name):
+        return []
+
+
+async def test_dig_does_not_return_or_traverse_an_off_topic_subtree(tmp_path, real_filter):
+    store = GraphStore(str(tmp_path / "graph_cache.json"))
+    sparql = TreeSparql()
+    async with httpx.AsyncClient() as http_client:
+        local_app = copy.copy(app)
+        local_app.state = State()
+        local_app.state.store = store
+        local_app.state.hydration = HydrationService(store, sparql, http_client)
+        local_app.state.relevance = real_filter
+        local_app.state.http_client = http_client
+        async with httpx.AsyncClient(transport=ASGITransport(app=local_app), base_url="http://t") as c:
+            resp = await c.post("/api/v1/dig", json={"categories": ["Category:Noble_gases"], "max_depth": 2})
+    assert resp.status_code == 200
+    entities = {d["entity"] for d in resp.json()["data"]}
+    assert {"Argon", "Xenon", "Category:Helium", "Category:Krypton", "Helium", "Liquid_helium",
+            "Krypton"} <= entities
+    assert not entities & {"Kal-El", "Category:Argentine_footballers", "Lionel_Messi", "Diego_Maradona"}
+    # pruned, not just hidden: the off-topic category was never expanded
+    assert not store.is_structure_hydrated("Category:Argentine_footballers")
+    # and nothing is deleted from the shared graph cache
+    assert store.has_node("Category:Argentine_footballers")

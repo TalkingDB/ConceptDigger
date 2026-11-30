@@ -154,7 +154,9 @@ async def dig(body: DigRequest, request: Request, response: Response) -> DigResp
         for category in body.categories
     ]
 
-    result = await run_dig(hydration, store, items, budget, fixed=True)
+    result = await run_dig(
+        hydration, store, items, budget, fixed=True, relevance=request.app.state.relevance,
+    )
    
     # validate the result returned by run_dig against the API schema.
     dig_response = DigResponse.model_validate(result)

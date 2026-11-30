@@ -14,6 +14,7 @@ from concept_digger.config import settings
 from concept_digger.export import write_exports
 from concept_digger.graph_store import GraphStore
 from concept_digger.hydration import HydrationService
+from tests.relevance_stubs import KeepAllRelevance
 from concept_digger.main import app
 
 CATEGORY = "Category:Noble_gases"
@@ -104,6 +105,7 @@ class _app_client:
         local_app.state = State()
         local_app.state.store = self.store
         local_app.state.hydration = HydrationService(self.store, self.sparql, self.http_client)
+        local_app.state.relevance = KeepAllRelevance()
         local_app.state.http_client = self.http_client
         self._transport = httpx.AsyncClient(transport=ASGITransport(app=local_app), base_url="http://test")
 

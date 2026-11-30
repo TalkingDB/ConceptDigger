@@ -19,7 +19,10 @@ on demand and caches what it learns.
    fetch its sub-categories (`skos:broader`) and member articles
    (`dct:subject`). The result is stored in an in-memory graph.
 4. **Walk** - the cached graph is traversed down to `max_depth`, collecting
-   categories and/or pages according to the flags in the request.
+   categories and/or pages according to the flags in the request. Every node
+   below the seed's direct children is scored for relevance to the seed by a
+   local sentence-transformer; off-topic nodes are dropped and off-topic
+   categories are not descended into (see [Relevance filter](#relevance-filter)).
 5. **Hydrate synonyms** - for every collected node, four SPARQL calls fetch
    labels (`rdfs:label`), alternate names (`dbo:alias`, `dbp:name`,
    `dbp:alternateName`, `foaf:name`), redirects and disambiguations.
@@ -35,6 +38,20 @@ restarts.
 descends one more level of sub-categories. The traversal always descends into
 sub-categories, even when `return_categories` is `false`, because pages can
 live deeper down.
+
+### Relevance filter
+
+Category trees drift: a few levels below `Category:Food_ingredients` they reach
+wild plum species and TV shows. `/dig` scores each category and page against the
+seed's subject with `BAAI/bge-base-en-v1.5`, run locally on CPU (pages are read
+with the start of their Wikipedia abstract), and drops nodes below a fixed
+threshold. The seed's direct children are always kept. The filter is always on;
+its model and threshold are fixed in `concept_digger/relevance.py`, not settings,
+because they were chosen together by benchmark. It is tuned to keep at least 90%
+of on-topic nodes, so it removes clear drift rather than every off-topic node.
+Benchmark, numbers and limits: [docs/relevance-filter.md](docs/relevance-filter.md).
+
+The graph cache keeps every node: relevance depends on the seed being dug.
 
 ### Graph model
 
@@ -301,8 +318,10 @@ from concept_digger.graph_data import build_graph_data     # the /graph/data pay
 ```
 
 Settings are read from the environment when `concept_digger.config` is first imported, as for
-the service. The library needs only `fastapi`, `httpx` and `networkx`; the `server` extra adds
-`uvicorn`. ConceptDigger is AGPL-3.0: a service that links it is covered by the licence too.
+the service. The library needs `fastapi`, `httpx`, `networkx` and `sentence-transformers`
+(install CPU-only torch first: `pip install torch --index-url https://download.pytorch.org/whl/cpu`);
+the `server` extra adds `uvicorn`. `run_dig` loads the relevance model on first use (pass
+`relevance=` to share one `RelevanceFilter`). ConceptDigger is AGPL-3.0: a service that links it is covered by the licence too.
 
 ## Project structure
 
@@ -312,6 +331,7 @@ concept_digger/
   config.py          Environment-driven settings
   category.py        Input normalization and validation
   dig.py             Traversal and output building for /dig
+  relevance.py       Local sentence-transformer relevance filter used by /dig
   export.py          JSON file export and cache-only traversal for /export
   hydration.py       SPARQL call counter and hydration of structure, synonyms and abstracts
   sparql_client.py   Async SPARQL client with throttling and retries
