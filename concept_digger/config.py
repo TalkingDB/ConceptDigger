@@ -45,7 +45,7 @@ class Settings:
     max_depth_hard_cap: int = field(default_factory=lambda: _env_int("MAX_DEPTH_HARD_CAP", 6))
 
     # Per-SPARQL-call HTTP read timeout. Public DBpedia often exceeds this on
-    # reverse lookups (redirects/disambiguations); those are retried once then
+    # reverse lookups (redirects); those are retried once then
     # skipped so /dig can continue.
     sparql_timeout_seconds: float = field(default_factory=lambda: _env_float("SPARQL_TIMEOUT_SECONDS", 20))
 

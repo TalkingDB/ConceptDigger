@@ -35,16 +35,17 @@ ConceptDigger asks the endpoint small questions instead of loading DBpedia's dum
 
 ## Surface texts: every name for a thing
 
-A **surface text** is any string people use for an entity. ConceptDigger collects four kinds, and says which kind each one is in `how_this_record`:
+A **surface text** is any string people use for an entity. ConceptDigger collects three kinds, and says which kind each one is in `how_this_record`:
 
 | Kind | Where it comes from | Example for Ben oil |
 | :--- | :--- | :--- |
 | `rdfs:label` | The article's title | ben oil |
 | Alternate names | `dbo:alias`, `dbp:name`, `dbp:alternateName`, `foaf:name` | (when the page lists them) |
 | `redirect` | Wikipedia [redirects](https://en.wikipedia.org/wiki/Wikipedia:Redirect): other titles that lead to the article | behen oil, oil of ben |
-| `disambiguation` | [Disambiguation pages](https://en.wikipedia.org/wiki/Wikipedia:Disambiguation) that list the article | |
 
 These are the synonyms that [named entity recognition](https://en.wikipedia.org/wiki/Named-entity_recognition) (finding names of things in text) and search need: a user who types "behen oil" should find Ben oil. Because every name records how it was found, each synonym keeps its **provenance**.
+
+Names are cleaned before they are stored. Alternate names that hold several names are split, and botanical authors and ranks are stripped (`typha gracilis (rchb.)` becomes `typha gracilis`). Redirects that are catalogue codes, sub-topics, or titles with a qualifier naming a different thing (`madras (beverage)`) are dropped, as are redirects into "List of" pages. [Disambiguation pages](https://en.wikipedia.org/wiki/Wikipedia:Disambiguation) are not used: their titles are mostly generic words shared by many entities.
 
 ## Hydration and the cache
 

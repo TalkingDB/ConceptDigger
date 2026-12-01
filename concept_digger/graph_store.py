@@ -8,7 +8,7 @@ Node attributes:
     synonyms:            list[[surface_text, source_tag]]
     structure_hydrated:   bool — have we fetched this node's children from SPARQL?
     synonyms_hydrated:    bool — have we fetched this node's labels/alt-names/
-                           redirects/disambiguations from SPARQL?
+                           redirects from SPARQL?
     abstract:             str | None — the page's Wikipedia intro text (raw,
                            unreviewed); None if the page has none
     abstract_fetched_at:  ISO date the abstract was fetched

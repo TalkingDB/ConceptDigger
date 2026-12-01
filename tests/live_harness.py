@@ -7,7 +7,7 @@ addition is a thin recording layer so the HTML report can show exactly which
 queries were sent and how the endpoint answered.
 
 Parallel cases share one in-flight SPARQL lock. The public endpoint times out
-when several reverse lookups (redirects / disambiguations) run at once.
+when several reverse lookups (redirects) run at once.
 """
 from __future__ import annotations
 
@@ -121,7 +121,7 @@ class Case:
     return_pages: bool
     description: str = ""
     # "category" digs a Wikipedia category. "article" hydrates one article's
-    # label, alternate names, redirects and disambiguation text.
+    # label, alternate names and redirects.
     kind: str = "category"
 
     @property
@@ -211,7 +211,6 @@ def _kind(query: str) -> str:
         return "ASK category exists"
     for needle, label in (
         ("wikiPageRedirects", "redirect sources"),
-        ("wikiPageDisambiguates", "disambiguation sources"),
         ("dbo:alias", "alternative names"),
         ("rdfs:label", "labels (rdfs:label)"),
         ("dct:subject", "member articles (dct:subject)"),

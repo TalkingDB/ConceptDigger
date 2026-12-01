@@ -1,5 +1,5 @@
 {
-  "_comment": "Anchors from a live dig: the six noble-gas articles (rdfs:label), plus one alternate name, one redirect and one disambiguation synonym. These are not a full snapshot of every synonym DBpedia returns.",
+  "_comment": "Anchors from a live dig: the six noble-gas articles (rdfs:label), plus one alternate name and one redirect. These are not a full snapshot of every synonym DBpedia returns.",
   "status_code": 200,
   "min_distinct_entities": 6,
   "must_include_records": [
@@ -42,11 +42,6 @@
       "entity_url": "https://en.wikipedia.org/wiki/Helium",
       "surface_text": "element 2",
       "how_this_record": "redirect"
-    },
-    {
-      "entity_url": "https://en.wikipedia.org/wiki/Helium",
-      "surface_text": "he",
-      "how_this_record": "disambiguation"
     }
   ],
   "must_not_include_entities": []

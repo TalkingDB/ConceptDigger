@@ -1,5 +1,5 @@
 {
-  "_comment": "Article Turmeric. 'curcuma domestica (valeton)' comes from dbp:synonyms, one of the extra properties fetch_alt_names reads besides dbo:alias/dbp:name/dbp:alternateName/foaf:name. It is stored as alt_name.",
+  "_comment": "Article Turmeric. 'curcuma domestica (valeton)' comes from dbp:synonyms, one of the extra properties fetch_alt_names reads besides dbo:alias/dbp:name/dbp:alternateName/foaf:name. The botanical author '(valeton)' is stripped, so it is stored as alt_name 'curcuma domestica'.",
   "status_code": 200,
   "min_distinct_entities": 1,
   "must_include_records": [
@@ -10,7 +10,7 @@
     },
     {
       "entity_url": "https://en.wikipedia.org/wiki/Turmeric",
-      "surface_text": "curcuma domestica (valeton)",
+      "surface_text": "curcuma domestica",
       "how_this_record": "alt_name"
     }
   ],

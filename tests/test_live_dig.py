@@ -11,8 +11,8 @@ Flow per case (data in tests/debug_data):
       -> pass / fail (+ outcome type) -> HTML report
 
 Category cases call POST /dig. Article cases call POST /hydrate-synonyms and
-then read that article's label, alternate names, redirects and disambiguation
-text back from the graph. Cases run in parallel once per session, with one
+then read that article's label, alternate names and redirects
+back from the graph. Cases run in parallel once per session, with one
 live SPARQL call in flight at a time. No mocked SPARQL data is involved.
 """
 import pytest
