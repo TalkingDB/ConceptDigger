@@ -22,8 +22,10 @@ chosen together by benchmarking against LLM relevance labels (docs/relevance-fil
 threshold only means something for the model and scoring it was tuned with. Change them only by
 re-running that benchmark.
 
-Relevance is relative to the seed being dug, so nothing is removed from the graph cache: a node
-dropped from a "Food ingredients" dig may belong in another root's dig.
+At the end of a /dig, the nodes the filter dropped are deleted from the graph cache (unless
+another seed of the same request kept them), so the cache, /graph and /export hold only what
+some dig found on-topic. Their parents stay marked as fetched, so another seed's later dig
+through the same parent will not see them either.
 """
 from __future__ import annotations
 

@@ -8,6 +8,7 @@ from concept_digger.export import collect_from_cache, write_exports
 from concept_digger.graph_store import GraphStore
 from concept_digger.graph_data import build_graph_data
 from concept_digger.category import wikipedia_entity_url
+from tests.relevance_stubs import KeepAllRelevance
 
 SEED = "Category:Food_ingredients"
 
@@ -23,8 +24,11 @@ def _store(tmp_path) -> GraphStore:
     return store
 
 
-def test_documents_group_surface_text_per_entity(tmp_path):
-    docs = collect_from_cache(_store(tmp_path), SEED, 0, return_categories=True, return_pages=True)
+async def test_documents_group_surface_text_per_entity(tmp_path):
+    docs = await collect_from_cache(
+        _store(tmp_path), SEED, 0, return_categories=True, return_pages=True,
+        relevance=KeepAllRelevance(),
+    )
     by_entity = {d["entity"]: d for d in docs}
 
     assert set(by_entity) == {"Category:Spices", "Ben_oil"}
@@ -40,16 +44,20 @@ def test_documents_group_surface_text_per_entity(tmp_path):
     }
 
 
-def test_entities_without_synonyms_are_omitted(tmp_path):
+async def test_entities_without_synonyms_are_omitted(tmp_path):
     store = _store(tmp_path)
     store.graph.nodes["Ben_oil"]["synonyms"] = []
-    docs = collect_from_cache(store, SEED, 0, return_categories=False, return_pages=True)
+    docs = await collect_from_cache(
+        store, SEED, 0, return_categories=False, return_pages=True, relevance=KeepAllRelevance(),
+    )
     assert docs == []
 
 
-def test_export_file_holds_the_documents(tmp_path):
+async def test_export_file_holds_the_documents(tmp_path):
     store = _store(tmp_path)
-    docs = collect_from_cache(store, SEED, 1, return_categories=True, return_pages=True)
+    docs = await collect_from_cache(
+        store, SEED, 1, return_categories=True, return_pages=True, relevance=KeepAllRelevance(),
+    )
     [path] = write_exports(store, [SEED], docs)
     with open(path, encoding="utf-8") as f:
         written = json.load(f)

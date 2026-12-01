@@ -7,6 +7,10 @@ return_pages flags — this mirrors the legacy enumerateChild()/prepareOutput()
 pair exactly, including recursing into every category regardless of whether
 categories are being *returned*, since a category might still contain pages
 deeper down that should be returned.
+
+Every category's children are scored by the relevance filter (relevance.py) before the dig goes
+further: an off-topic category is not expanded, so no SPARQL is spent below it, and at the end of
+the request every node the filter dropped is deleted from the graph cache.
 """
 import logging
 from typing import Any, Dict, Iterable, List, Literal, Optional, Set, Tuple
@@ -162,6 +166,8 @@ async def run_dig(
     abstracts = AbstractBudget(settings.abstracts_per_request)
     matched_legacy: Set[str] = set()
     matched_fixed: Set[Tuple[str, str]] = set()
+    kept_by_any: Set[str] = set()
+    dropped_by_any: Set[str] = set()
 
     for seed_category, max_depth_raw, return_categories_raw, return_pages_raw in items:
         max_depth = min(int(max_depth_raw), settings.max_depth_hard_cap)
@@ -203,13 +209,24 @@ async def run_dig(
             seed_category, len(seed_relevance.decided) - seed_relevance.dropped,
             seed_relevance.dropped,
         )
+        for uri, kept in seed_relevance.decided.items():
+            (kept_by_any if kept else dropped_by_any).add(uri)
 
         if fixed:
             matched_fixed.update(collected)
         else:
             matched_legacy.update(child for child, _seed in collected)
 
-    all_uris = matched_legacy if not fixed else {child for child, _seed in matched_fixed}  
+    # Off-topic nodes are deleted from the graph cache, not just left out of the response. This
+    # runs after every seed is dug, so a node one seed of the request kept survives another
+    # seed dropping it, and seeds themselves are never deleted.
+    off_topic = dropped_by_any - kept_by_any - {item[0] for item in items}
+    if off_topic:
+        async with store.write_lock():
+            removed = store.remove_nodes(off_topic)
+        logger.info("dig relevance: removed %d off-topic nodes from the graph cache", removed)
+
+    all_uris = matched_legacy if not fixed else {child for child, _seed in matched_fixed}
     for uri in all_uris:
         if not store.is_synonyms_hydrated(uri):
             await hydration.hydrate_synonyms(uri, budget)

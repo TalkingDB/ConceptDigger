@@ -17,8 +17,10 @@ from httpx import ASGITransport
 from starlette.datastructures import State
 
 from concept_digger import relevance as rel
+from concept_digger.dig import run_dig
+from concept_digger.export import collect_from_cache
 from concept_digger.graph_store import GraphStore
-from concept_digger.hydration import HydrationService
+from concept_digger.hydration import HydrationService, SparqlBudget
 from concept_digger.main import app
 
 
@@ -201,7 +203,80 @@ async def test_dig_does_not_return_or_traverse_an_off_topic_subtree(tmp_path, re
     assert {"Argon", "Xenon", "Category:Helium", "Category:Krypton", "Helium", "Liquid_helium",
             "Krypton"} <= entities
     assert not entities & {"Kal-El", "Category:Argentine_footballers", "Lionel_Messi", "Diego_Maradona"}
-    # pruned, not just hidden: the off-topic category was never expanded
-    assert not store.is_structure_hydrated("Category:Argentine_footballers")
-    # and nothing is deleted from the shared graph cache
-    assert store.has_node("Category:Argentine_footballers")
+    # pruned, not just hidden: the off-topic subtree was never expanded and its nodes are
+    # deleted from the graph cache, so /graph and /export do not show them either
+    assert not store.has_node("Category:Argentine_footballers")
+    assert not store.has_node("Kal-El")
+    assert not store.has_node("Lionel_Messi")
+    assert store.has_node("Krypton") and store.is_structure_hydrated("Category:Krypton")
+    assert set(store.children("Category:Krypton")) == {"Krypton"}
+
+
+async def test_export_filters_a_cache_written_before_the_filter(tmp_path, real_filter):
+    store = GraphStore(str(tmp_path / "graph_cache.json"))
+    for parent, (subcats, pages) in TreeSparql.TREE.items():
+        store.ensure_node(parent, "rdfs:label")
+        for child in subcats + pages:
+            store.ensure_node(child, "rdfs:label")
+            store.ensure_edge(parent, child)
+    docs = await collect_from_cache(
+        store, "Category:Noble_gases", 2, return_categories=True, return_pages=True,
+        relevance=real_filter,
+    )
+    entities = {d["entity"] for d in docs}
+    assert {"Argon", "Category:Krypton", "Liquid_helium"} <= entities
+    assert not entities & {"Kal-El", "Category:Argentine_footballers", "Lionel_Messi"}
+
+
+# --------------------------------------------------------------------------- cache removal
+
+
+class DropListSeed:
+    def __init__(self, drop):
+        self.drop = drop
+        self.decided = {}
+
+    @property
+    def dropped(self):
+        return sum(not kept for kept in self.decided.values())
+
+    async def keep(self, nodes):
+        self.decided.update({u: u not in self.drop for u in nodes})
+        return {u for u in nodes if u not in self.drop}
+
+
+class DropListRelevance:
+    """Drops the listed nodes for each seed."""
+
+    def __init__(self, drops):
+        self.drops = drops
+
+    def for_seed(self, seed):
+        return DropListSeed(self.drops.get(seed, set()))
+
+
+class SharedTreeSparql(TreeSparql):
+    TREE = {
+        "Category:Fruits": (["Category:Berries"], ["Apple", "Shared_page", "Fruit_fly"]),
+        "Category:Berries": ([], ["Strawberry"]),
+        "Category:Desserts": ([], ["Pie", "Shared_page", "Fruit_fly"]),
+    }
+
+
+async def test_dig_removes_only_what_no_seed_of_the_request_kept(tmp_path):
+    store = GraphStore(str(tmp_path / "graph_cache.json"))
+    async with httpx.AsyncClient() as http_client:
+        hydration = HydrationService(store, SharedTreeSparql(), http_client)
+        relevance = DropListRelevance({
+            "Category:Fruits": {"Fruit_fly", "Category:Berries"},
+            "Category:Desserts": {"Shared_page", "Fruit_fly"},
+        })
+        items = [("Category:Fruits", 1, 1, 1), ("Category:Desserts", 1, 1, 1)]
+        result = await run_dig(hydration, store, items, SparqlBudget(), fixed=True,
+                               relevance=relevance)
+    returned = {(d.entity, d.seed_category) for d in result.data}
+    assert ("Shared_page", "Category:Fruits") in returned  # kept by one seed: not deleted
+    assert store.has_node("Shared_page")
+    assert not store.has_node("Fruit_fly")  # dropped by both
+    assert not store.has_node("Category:Berries") and not store.has_node("Strawberry")
+    assert store.has_node("Category:Fruits") and store.has_node("Category:Desserts")

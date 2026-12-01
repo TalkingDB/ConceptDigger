@@ -7,12 +7,13 @@ import logging
 import os
 import re
 from datetime import datetime
-from typing import Any, Dict, List, Set
+from typing import Any, Dict, List, Optional, Set
 from uuid import uuid4
 
 from .config import settings
 from .dig import build_documents
 from .graph_store import GraphStore
+from .relevance import RelevanceFilter, default_filter
 
 logger = logging.getLogger(__name__)
 
@@ -90,21 +91,31 @@ def write_exports(store: GraphStore, seeds: List[str], records: List[Dict[str, A
     return paths
 
 
-def collect_from_cache(
+async def collect_from_cache(
     store: GraphStore, seed: str, max_depth: int, return_categories: bool, return_pages: bool,
+    relevance: Optional[RelevanceFilter] = None,
 ) -> List[Dict[str, Any]]:
-    """Same traversal as /dig, but over cached edges only — no SPARQL."""
+    """Same traversal and relevance filter as /dig, but over cached edges only: no SPARQL, and
+    pages are scored with whatever abstract is already cached. A cache written before /dig
+    removed off-topic nodes can still hold them; they are left out here too."""
+    seed_relevance = (relevance or default_filter()).for_seed(seed)
     matched: Set[str] = set()
 
-    def walk(node: str, depth: int) -> None:
-        for child in store.children(node):
+    async def walk(node: str, depth: int) -> None:
+        children = store.children(node)
+        if not children:
+            return
+        kept = await seed_relevance.keep({c: store.abstract(c) for c in children})
+        for child in children:
+            if child not in kept:
+                continue
             if child.startswith("Category:"):
                 if return_categories:
                     matched.add(child)
                 if depth < max_depth:
-                    walk(child, depth + 1)
+                    await walk(child, depth + 1)
             elif return_pages:
                 matched.add(child)
 
-    walk(seed, 0)
+    await walk(seed, 0)
     return build_documents(store, ((uri, seed) for uri in matched))

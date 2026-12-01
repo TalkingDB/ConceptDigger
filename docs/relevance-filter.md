@@ -25,8 +25,12 @@ it from [`concept_digger/dig.py`](../concept_digger/dig.py).
 - Abstracts are fetched before a page is scored, within the existing `ABSTRACTS_PER_REQUEST`
   budget. Past the budget, or while Wikipedia is down, pages are scored on their title alone.
 - The model is loaded once at startup and baked into the Docker image.
-- Nothing is removed from the graph cache. Relevance depends on the seed, so a node dropped from
-  one dig can still appear in another seed's dig.
+- Dropped nodes are deleted from the graph cache at the end of the `/dig` request, unless another
+  seed of the same request kept them. `/graph`, `/graph/data` and `/export` then show only kept
+  nodes, and `/export` runs the same filter over the cache (for caches written before this).
+- The deletion is permanent. The parent stays marked as fetched, so a later dig of a different
+  seed through that parent will not see the deleted node, even if it would be on-topic there.
+  To get it back, delete `data/graph_cache.json` (or the parent's entry) and dig again.
 
 Model, threshold and scoring are constants in code, not settings. A threshold only means
 something for the model and scoring it was tuned with; change them only by re-running the
@@ -116,6 +120,7 @@ kept and traversed.
 ## Re-running the benchmark
 
 1. Dig and export each root with abstracts (graph-data JSON, e.g. `GET /api/v1/graph/data`).
-2. Label it: `python -m Eval.relevance_eval <graph.json>` (needs `OPENAI_API_KEY`).
+2. Label it: `python -m Eval.relevance_eval <graph.json>` (needs `OPENAI_API_KEY`; see
+   [benchmarking.md](benchmarking.md) for input formats and converting the graph cache).
 3. Score candidate settings by simulating the pruned dig against the labels, on a tuning set
    and a held-out root, and keep the >= 90%-relevant constraint on both.
