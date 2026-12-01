@@ -41,10 +41,10 @@ When export is true, those documents are also written to
 data/exports/<Seed>_<timestamp>_<id>.json, one file per seed category.
 A disk error on that write returns 500. The body is the same wrapper, plus `detail`.
 
-POST /api/v1/export reads only the cached graph (no SPARQL) and writes that
-file on demand for a single category; it returns the paths written. Its body
-is just the category and an optional max_depth (categories and pages are
-always included):
+POST /api/v1/export reads only the cached graph (no SPARQL), applies the same
+relevance filter as /dig, and writes that file on demand for a single category;
+it returns the paths written. Its body is just the category and an optional
+max_depth (categories and pages are always included):
 
 Status values:
 - complete: All relevant SPARQL requests succeeded.
@@ -194,7 +194,10 @@ async def export(body: ExportRequest, request: Request):
     seed = require_category(body.category)
     if not store.has_node(seed):
         raise HTTPException(status_code=404, detail=f"Category not in cache: {seed}")
-    records = collect_from_cache(store, seed, max_depth, return_categories=True, return_pages=True)
+    records = await collect_from_cache(
+        store, seed, max_depth, return_categories=True, return_pages=True,
+        relevance=request.app.state.relevance,
+    )
     try:
         files = await asyncio.to_thread(write_exports, store, [seed], records)
     except OSError as exc:

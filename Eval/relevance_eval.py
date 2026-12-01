@@ -2,7 +2,7 @@
 Relevance eval for a dug category graph.
 
 Takes the JSON produced by the graph-data endpoint (`{"root", "depth", "nodes", "edges"}`)
-or by POST /api/v1/dig (`{"data": [...]}`), asks Claude whether each extracted node is
+or by POST /api/v1/dig (`{"data": [...]}`), asks an OpenAI model whether each extracted node is
 relevant to the root category's subject, and writes a timestamped report to reports/.
 
     python -m Eval.relevance_eval path/to/Flavors.json

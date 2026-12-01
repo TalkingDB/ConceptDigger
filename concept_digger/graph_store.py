@@ -16,6 +16,8 @@ Node attributes:
                            Category nodes are never hydrated.
 
 Design notes:
+- /dig removes the nodes its relevance filter drops (remove_nodes), so the cache
+  holds only what some dig found on-topic for its seed.
 - The graph boots empty and is populated lazily. On startup we try to load a
   previously persisted JSON cache; if none exists, we start from nothing —
   the very first /dig naming an unseen category is what triggers hydration.
@@ -30,7 +32,7 @@ import asyncio
 import json
 import os
 import time
-from typing import Callable, Coroutine, Dict, List, Optional, Tuple
+from typing import Callable, Coroutine, Dict, Iterable, List, Optional, Tuple
 
 import networkx as nx
 
@@ -140,6 +142,8 @@ class GraphStore:
         return self.graph.nodes[uri].get("abstract")
 
     def set_abstract(self, uri: str, abstract: Optional[str], fetched_at: str) -> None:
+        if not self.graph.has_node(uri):  # removed by a /dig's relevance filter meanwhile
+            return
         node = self.graph.nodes[uri]
         node["abstract"] = abstract
         node["abstract_fetched_at"] = fetched_at
@@ -190,6 +194,15 @@ class GraphStore:
             return False
         self.graph.add_edge(parent, child)
         return True
+
+    def remove_nodes(self, uris: Iterable[str]) -> int:
+        """Delete these nodes and every edge touching them; returns how many existed.
+
+        Their parents stay marked structure-hydrated, so a removed node is not fetched again by
+        a later dig through the same parent. It only comes back if a parent is re-fetched."""
+        present = [uri for uri in uris if self.graph.has_node(uri)]
+        self.graph.remove_nodes_from(present)
+        return len(present)
 
     def mark_structure_hydrated(self, uri: str) -> None:
         self.graph.nodes[uri]["structure_hydrated"] = True

@@ -50,8 +50,11 @@ its model and threshold are fixed in `concept_digger/relevance.py`, not settings
 because they were chosen together by benchmark. It is tuned to keep at least 90%
 of on-topic nodes, so it removes clear drift rather than every off-topic node.
 Benchmark, numbers and limits: [docs/relevance-filter.md](docs/relevance-filter.md).
+To measure how off-topic a dug graph is: [docs/benchmarking.md](docs/benchmarking.md).
 
-The graph cache keeps every node: relevance depends on the seed being dug.
+Dropped nodes are deleted from the graph cache, so `/graph`, `/graph/data` and
+`/export` show only what `/dig` kept. The deletion is permanent: another seed's
+later dig through the same parent won't see them either.
 
 ### Graph model
 
