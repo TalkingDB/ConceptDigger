@@ -19,6 +19,7 @@ from starlette.datastructures import State
 from concept_digger import relevance as rel
 from concept_digger.dig import run_dig
 from concept_digger.export import collect_from_cache
+from concept_digger.graph_data import build_graph_data
 from concept_digger.graph_store import GraphStore
 from concept_digger.hydration import HydrationService, SparqlBudget
 from concept_digger.main import app
@@ -203,13 +204,22 @@ async def test_dig_does_not_return_or_traverse_an_off_topic_subtree(tmp_path, re
     assert {"Argon", "Xenon", "Category:Helium", "Category:Krypton", "Helium", "Liquid_helium",
             "Krypton"} <= entities
     assert not entities & {"Kal-El", "Category:Argentine_footballers", "Lionel_Messi", "Diego_Maradona"}
-    # pruned, not just hidden: the off-topic subtree was never expanded and its nodes are
-    # deleted from the graph cache, so /graph and /export do not show them either
-    assert not store.has_node("Category:Argentine_footballers")
-    assert not store.has_node("Kal-El")
+    # pruned, not just hidden: the off-topic category was never expanded
+    assert not store.is_structure_hydrated("Category:Argentine_footballers")
     assert not store.has_node("Lionel_Messi")
-    assert store.has_node("Krypton") and store.is_structure_hydrated("Category:Krypton")
-    assert set(store.children("Category:Krypton")) == {"Krypton"}
+    # nothing is deleted: it is marked off-topic for this seed only, and the graph view of this
+    # seed hides it, while another root still shows it
+    assert store.is_off_topic("Category:Argentine_footballers", "Category:Noble_gases")
+    assert not store.is_off_topic("Category:Argentine_footballers", "Category:Krypton")
+    assert "Category:Argentine_footballers" not in _graph_ids(store, "Category:Noble_gases")
+    assert "Krypton" in _graph_ids(store, "Category:Noble_gases")
+    assert "Category:Argentine_footballers" in _graph_ids(store, "Category:Krypton")
+    # Kal-El was dropped on its title alone (no Wikipedia client here), so it is left unmarked
+    assert store.has_node("Kal-El") and not store.is_off_topic("Kal-El", "Category:Noble_gases")
+
+
+def _graph_ids(store, root):
+    return {n["id"] for n in build_graph_data(store, root, 3)["nodes"]}
 
 
 async def test_export_filters_a_cache_written_before_the_filter(tmp_path, real_filter):
@@ -263,20 +273,53 @@ class SharedTreeSparql(TreeSparql):
     }
 
 
-async def test_dig_removes_only_what_no_seed_of_the_request_kept(tmp_path):
-    store = GraphStore(str(tmp_path / "graph_cache.json"))
+class FakeWikipedia:
+    async def fetch_abstracts(self, client, local_names):
+        return {name: f"{name.replace('_', ' ')} is a thing." for name in local_names}
+
+
+async def _dig(store, sparql, drops, items, wikipedia=None):
     async with httpx.AsyncClient() as http_client:
-        hydration = HydrationService(store, SharedTreeSparql(), http_client)
-        relevance = DropListRelevance({
-            "Category:Fruits": {"Fruit_fly", "Category:Berries"},
-            "Category:Desserts": {"Shared_page", "Fruit_fly"},
-        })
-        items = [("Category:Fruits", 1, 1, 1), ("Category:Desserts", 1, 1, 1)]
-        result = await run_dig(hydration, store, items, SparqlBudget(), fixed=True,
-                               relevance=relevance)
+        hydration = HydrationService(store, sparql, http_client, wikipedia)
+        return await run_dig(hydration, store, items, SparqlBudget(), fixed=True,
+                             relevance=DropListRelevance(drops))
+
+
+async def test_dig_marks_drops_per_seed_and_deletes_nothing(tmp_path):
+    store = GraphStore(str(tmp_path / "graph_cache.json"))
+    items = [("Category:Fruits", 1, 1, 1), ("Category:Desserts", 1, 1, 1)]
+    result = await _dig(store, SharedTreeSparql(), {
+        "Category:Fruits": {"Fruit_fly", "Category:Berries"},
+        "Category:Desserts": {"Shared_page", "Fruit_fly"},
+    }, items, FakeWikipedia())
     returned = {(d.entity, d.seed_category) for d in result.data}
-    assert ("Shared_page", "Category:Fruits") in returned  # kept by one seed: not deleted
-    assert store.has_node("Shared_page")
-    assert not store.has_node("Fruit_fly")  # dropped by both
-    assert not store.has_node("Category:Berries") and not store.has_node("Strawberry")
-    assert store.has_node("Category:Fruits") and store.has_node("Category:Desserts")
+    assert ("Shared_page", "Category:Fruits") in returned
+    assert ("Shared_page", "Category:Desserts") not in returned
+
+    # every node stays in the cache; each seed's drops are marked for that seed only
+    assert all(store.has_node(u) for u in ("Fruit_fly", "Shared_page", "Category:Berries"))
+    assert store.is_off_topic("Shared_page", "Category:Desserts")
+    assert not store.is_off_topic("Shared_page", "Category:Fruits")
+    assert store.is_off_topic("Fruit_fly", "Category:Fruits")
+    assert store.is_off_topic("Fruit_fly", "Category:Desserts")
+    assert _graph_ids(store, "Category:Fruits") == {"Category:Fruits", "Apple", "Shared_page"}
+    assert _graph_ids(store, "Category:Desserts") == {"Category:Desserts", "Pie"}
+
+    # a later dig of a seed re-scores its nodes and replaces that seed's marks
+    await _dig(store, SharedTreeSparql(), {"Category:Desserts": {"Fruit_fly"}},
+               [("Category:Desserts", 1, 1, 1)], FakeWikipedia())
+    assert not store.is_off_topic("Shared_page", "Category:Desserts")
+    assert store.is_off_topic("Fruit_fly", "Category:Fruits")  # other seeds' marks untouched
+    assert "Shared_page" in _graph_ids(store, "Category:Desserts")
+
+
+async def test_pages_dropped_without_their_abstract_are_not_marked(tmp_path):
+    # no Wikipedia client: pages are scored on their title alone, as past the abstract budget or
+    # during a Wikipedia outage. They are left out of the response but not marked off-topic.
+    store = GraphStore(str(tmp_path / "graph_cache.json"))
+    result = await _dig(store, SharedTreeSparql(),
+                        {"Category:Fruits": {"Fruit_fly", "Category:Berries"}},
+                        [("Category:Fruits", 1, 1, 1)])
+    assert "Fruit_fly" not in {d.entity for d in result.data}
+    assert not store.is_off_topic("Fruit_fly", "Category:Fruits")
+    assert store.is_off_topic("Category:Berries", "Category:Fruits")  # categories: title by design

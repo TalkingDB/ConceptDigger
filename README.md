@@ -52,9 +52,9 @@ of on-topic nodes, so it removes clear drift rather than every off-topic node.
 Benchmark, numbers and limits: [docs/relevance-filter.md](docs/relevance-filter.md).
 To measure how off-topic a dug graph is: [docs/benchmarking.md](docs/benchmarking.md).
 
-Dropped nodes are deleted from the graph cache, so `/graph`, `/graph/data` and
-`/export` show only what `/dig` kept. The deletion is permanent: another seed's
-later dig through the same parent won't see them either.
+Dropped nodes stay in the graph cache, marked off-topic for the seed that
+dropped them: `/graph` and `/graph/data` hide them when that seed is the root,
+and `/export` applies the same filter. Other seeds still see them.
 
 ### Graph model
 
