@@ -89,8 +89,8 @@ async def test_dig_hydrates_every_page(stub_api, request):
         json={"categories": [CATEGORY], "max_depth": 1},
     )
     assert response.status_code == 200
-    # exists ASK + sub-categories + member articles, then 4 synonym lookups per page
-    assert sparql.calls == 3 + 4 * DIG_PAGES
+    # exists ASK + sub-categories + member articles, then 3 synonym lookups per page
+    assert sparql.calls == 3 + 3 * DIG_PAGES
 
 
 @pytest.mark.parametrize("stub_api", [StubSparqlClient(exists=True)], indirect=True)
@@ -98,8 +98,8 @@ async def test_hydrate_synonyms_reports_calls_used(stub_api):
     response = await stub_api.post("/api/v1/hydrate-synonyms", json={"entity": "Helium"})
     assert response.status_code == 200
     body = response.json()
-    # labels, alt names, redirects, disambiguations
-    assert body["sparql_calls_used"] == 4
+    # labels, alt names, redirects
+    assert body["sparql_calls_used"] == 3
 
 
 @pytest.mark.parametrize(

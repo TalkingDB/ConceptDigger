@@ -1,5 +1,5 @@
 {
-  "_comment": "Article Mercury_(planet). The parenthesised title stays in the label. dbp:name 'Mercury' is stored as alt_name 'mercury'. The disambiguation page Mercury produces the same text, so it does not add a second row. Redirect titles become lower-case surface text.",
+  "_comment": "Article Mercury_(planet). The parenthesised title stays in the label. dbp:name 'Mercury' is stored as alt_name 'mercury'. Redirect titles become lower-case surface text.",
   "status_code": 200,
   "min_distinct_entities": 1,
   "must_include_records": [

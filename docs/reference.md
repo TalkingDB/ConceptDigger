@@ -41,7 +41,8 @@ Two terms used throughout: **[DBpedia](https://www.dbpedia.org/about/)** is a ma
    categories are not descended into (see [Relevance filter](#relevance-filter)).
 5. **Hydrate synonyms** - for every collected node, four SPARQL calls fetch
    labels (`rdfs:label`), alternate names (`dbo:alias`, `dbp:name`,
-   `dbp:alternateName`, `foaf:name`), redirects and disambiguations.
+   `dbp:alternateName`, `foaf:name`) and redirects, cleaned as described in
+   [Concepts](concepts.md#surface-texts-every-name-for-a-thing).
 6. **Respond** - one document per node, with its synonyms grouped together.
 
 The graph is saved to a JSON file after each hydration step, so a repeat dig
@@ -148,7 +149,7 @@ loaded into [Elasticsearch](https://en.wikipedia.org/wiki/Elasticsearch) (abridg
 | `entity_url` | Wikipedia URL for the node, e.g. `https://en.wikipedia.org/wiki/Ben_oil` |
 | `entity` | The node's local name (`Ben_oil`, `Category:Spices`) |
 | `surface_text[].text` | A lowercase synonym for that node, unique within the document |
-| `surface_text[].how_this_record` | Where the synonym came from: `rdfs:label`, `alt_name`, `redirect` or `disambiguation` |
+| `surface_text[].how_this_record` | Where the synonym came from: `rdfs:label`, `alt_name` or `redirect` |
 | `seed_category` | The category you dug that led to this node |
 
 The array is not ordered. A node reachable from several seeds appears once per
