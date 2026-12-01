@@ -25,12 +25,14 @@ it from [`concept_digger/dig.py`](../concept_digger/dig.py).
 - Abstracts are fetched before a page is scored, within the existing `ABSTRACTS_PER_REQUEST`
   budget. Past the budget, or while Wikipedia is down, pages are scored on their title alone.
 - The model is loaded once at startup and baked into the Docker image.
-- Dropped nodes are deleted from the graph cache at the end of the `/dig` request, unless another
-  seed of the same request kept them. `/graph`, `/graph/data` and `/export` then show only kept
-  nodes, and `/export` runs the same filter over the cache (for caches written before this).
-- The deletion is permanent. The parent stays marked as fetched, so a later dig of a different
-  seed through that parent will not see the deleted node, even if it would be on-topic there.
-  To get it back, delete `data/graph_cache.json` (or the parent's entry) and dig again.
+- Nothing is deleted from the graph cache, because relevance depends on the seed: a node dropped
+  from a Flavors dig may belong in a Scottish_cuisine dig. A `/dig` marks the nodes it dropped as
+  off-topic for its seed (`off_topic_for` on the node). `/graph` and `/graph/data` hide them, and
+  anything reachable only through them, when that seed is the root; `/export` re-applies the
+  filter. Each new dig of a seed re-scores its nodes and replaces that seed's marks.
+- A page dropped while its abstract was never fetched (past the budget, or during a Wikipedia
+  outage) was scored on its title alone, which the threshold was not tuned for. It is left out
+  of that `/dig` response but not marked, so the next dig re-scores it with its abstract.
 
 Model, threshold and scoring are constants in code, not settings. A threshold only means
 something for the model and scoring it was tuned with; change them only by re-running the

@@ -22,10 +22,10 @@ chosen together by benchmarking against LLM relevance labels (docs/relevance-fil
 threshold only means something for the model and scoring it was tuned with. Change them only by
 re-running that benchmark.
 
-At the end of a /dig, the nodes the filter dropped are deleted from the graph cache (unless
-another seed of the same request kept them), so the cache, /graph and /export hold only what
-some dig found on-topic. Their parents stay marked as fetched, so another seed's later dig
-through the same parent will not see them either.
+Relevance is relative to the seed, so nothing is deleted from the graph cache: a /dig marks the
+nodes it dropped as off-topic for its seed (GraphStore.mark_relevance), /graph and /graph/data
+hide them when that seed is the root, and /export re-applies the filter. Another seed's dig still
+finds and scores them. Pages dropped on their title alone (abstract not fetched) are not marked.
 """
 from __future__ import annotations
 

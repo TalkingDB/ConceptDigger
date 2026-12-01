@@ -1,5 +1,6 @@
 """The graph read back from the cache: what GET /api/v1/graph/data returns and GET /api/v1/graph
-draws. Never hydrates and never calls SPARQL.
+draws. Never hydrates and never calls SPARQL. Nodes the latest /dig of `root` found off-topic
+(GraphStore.is_off_topic) are left out; other roots still show them.
 
 Public API for library users (with dig.run_dig, graph_store.GraphStore, hydration.*): keep these
 signatures and the payload shape stable, or bump the package's major version.
@@ -68,6 +69,11 @@ def build_graph_data(
         for node in frontier:
 
             for child in store.children(node):
+
+                # nodes the latest /dig of this root found off-topic are hidden, with
+                # whatever is reachable only through them
+                if store.is_off_topic(child, root):
+                    continue
 
                 edges.append(
                     (

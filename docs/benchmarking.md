@@ -58,10 +58,13 @@ python -m Eval.relevance_eval data/graph_eval.json
 The conversion takes as the root the one node that no edge points to. That only works when the
 cache holds a single dug root. With several roots, export each one from the server instead.
 
+The raw cache keeps every node, including the ones `/dig` marked off-topic (`off_topic_for`), so
+this measures the **unfiltered** graph. For the filtered one, use `/graph/data` below.
+
 ### From a running server
 
-Graph data, with abstracts. After a `/dig` with the filter, the cache holds only kept nodes, so
-this is the filtered graph:
+Graph data, with abstracts. It hides the nodes the latest `/dig` of that root marked off-topic,
+so this is the filtered graph:
 
 ```bash
 curl "http://localhost:5007/api/v1/graph/data?root=Category:Flavors&depth=6" -o data/graph_eval.json
@@ -79,12 +82,11 @@ python -m Eval.relevance_eval data/dig_eval.json
 
 ## Which numbers mean what
 
-- `/dig` deletes the nodes its filter drops from the graph cache, so the cache and `/graph/data`
-  show the **filtered** graph, with abstracts. Prefer this for benchmarking.
-- A cache written before that change (for example a dig from before the filter) still holds
-  off-topic nodes. Benchmark it as the **unfiltered** baseline first. Digging the same seed
-  again then re-scores the cached nodes and deletes the off-topic ones, without new SPARQL for
-  what is already cached; export `/graph/data` after that for the filtered result.
+- `/graph/data?root=<seed>` hides what the latest `/dig` of that seed marked off-topic, so it
+  shows the **filtered** graph, with abstracts. Prefer this for benchmarking.
+- The raw `graph_cache.json` (converted as above), or a `/graph/data` export of a seed that
+  hasn't been dug since the filter, is the **unfiltered** baseline. Digging the seed again marks
+  its off-topic nodes, without new SPARQL for what is already cached.
 - The `/dig` response is also filtered, but it has no abstracts, so the judge sees only titles
   and its labels are a little less reliable. Keep that in mind when you compare percentages.
 

@@ -14,10 +14,13 @@ Node attributes:
     abstract_fetched_at:  ISO date the abstract was fetched
     abstract_hydrated:    bool — have we asked Wikipedia for this abstract?
                            Category nodes are never hydrated.
+    off_topic_for:        list[str] — seeds whose latest /dig found this node
+                           off-topic (relevance.py). Absent when none did.
 
 Design notes:
-- /dig removes the nodes its relevance filter drops (remove_nodes), so the cache
-  holds only what some dig found on-topic for its seed.
+- Relevance is per seed, so /dig never deletes the nodes its filter drops: it
+  marks them off-topic for that seed (mark_relevance), and the graph views hide
+  them only when that seed is the root. Another seed still sees them.
 - The graph boots empty and is populated lazily. On startup we try to load a
   previously persisted JSON cache; if none exists, we start from nothing —
   the very first /dig naming an unseen category is what triggers hydration.
@@ -142,8 +145,6 @@ class GraphStore:
         return self.graph.nodes[uri].get("abstract")
 
     def set_abstract(self, uri: str, abstract: Optional[str], fetched_at: str) -> None:
-        if not self.graph.has_node(uri):  # removed by a /dig's relevance filter meanwhile
-            return
         node = self.graph.nodes[uri]
         node["abstract"] = abstract
         node["abstract_fetched_at"] = fetched_at
@@ -195,14 +196,25 @@ class GraphStore:
         self.graph.add_edge(parent, child)
         return True
 
-    def remove_nodes(self, uris: Iterable[str]) -> int:
-        """Delete these nodes and every edge touching them; returns how many existed.
+    def is_off_topic(self, uri: str, seed: str) -> bool:
+        """Did the latest /dig of `seed` find this node off-topic?"""
+        return self.graph.has_node(uri) and seed in self.graph.nodes[uri].get("off_topic_for", ())
 
-        Their parents stay marked structure-hydrated, so a removed node is not fetched again by
-        a later dig through the same parent. It only comes back if a parent is re-fetched."""
-        present = [uri for uri in uris if self.graph.has_node(uri)]
-        self.graph.remove_nodes_from(present)
-        return len(present)
+    def mark_relevance(self, seed: str, kept: Iterable[str], dropped: Iterable[str]) -> None:
+        """Record one /dig's decisions for `seed`: `dropped` nodes become off-topic for it,
+        `kept` nodes stop being so. Other seeds' marks are left alone."""
+        for uri in kept:
+            if self.graph.has_node(uri):
+                marks = self.graph.nodes[uri].get("off_topic_for")
+                if marks and seed in marks:
+                    marks.remove(seed)
+                    if not marks:
+                        del self.graph.nodes[uri]["off_topic_for"]
+        for uri in dropped:
+            if self.graph.has_node(uri):
+                marks = self.graph.nodes[uri].setdefault("off_topic_for", [])
+                if seed not in marks:
+                    marks.append(seed)
 
     def mark_structure_hydrated(self, uri: str) -> None:
         self.graph.nodes[uri]["structure_hydrated"] = True

@@ -96,8 +96,8 @@ async def collect_from_cache(
     relevance: Optional[RelevanceFilter] = None,
 ) -> List[Dict[str, Any]]:
     """Same traversal and relevance filter as /dig, but over cached edges only: no SPARQL, and
-    pages are scored with whatever abstract is already cached. A cache written before /dig
-    removed off-topic nodes can still hold them; they are left out here too."""
+    pages are scored with whatever abstract is already cached. The cache keeps every node (a node
+    off-topic for one seed may belong to another), so this re-applies the filter for `seed`."""
     seed_relevance = (relevance or default_filter()).for_seed(seed)
     matched: Set[str] = set()
 
