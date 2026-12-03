@@ -240,7 +240,7 @@ def _overview_html(plugin: "LiveReporting") -> str:
 
 def _case_what(case) -> str:
     if case.kind == "article":
-        return "article: label, alt name, redirect, disambiguation"
+        return "article: label, alt name, redirect"
     parts = []
     if case.return_categories:
         parts.append("categories")
@@ -297,8 +297,8 @@ The report is written to <code>tests/records/report.html</code>.</li>
 <code>tests/debug_data/input_data/wikipedia_categories.json</code>; expected output is
 <code>tests/debug_data/expected_output/&lt;id&gt;.json</code>.
 Category cases call <code>POST /api/v1/dig</code>. Article cases call
-<code>POST /api/v1/hydrate-synonyms</code> and check label, alternate name, redirect and
-disambiguation text.
+<code>POST /api/v1/hydrate-synonyms</code> and check label, alternate name and
+redirect text.
 {cases_html}</li>
 </ol>
 {query_html}

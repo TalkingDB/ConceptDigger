@@ -12,6 +12,7 @@ from starlette.datastructures import State
 
 from concept_digger.graph_store import GraphStore
 from concept_digger.hydration import HydrationService
+from tests.relevance_stubs import KeepAllRelevance
 from concept_digger.main import app
 from concept_digger.sparql_client import SparqlTransientError
 
@@ -70,6 +71,7 @@ async def stub_api(tmp_path, request):
     local_app.state = State()
     local_app.state.store = store
     local_app.state.hydration = HydrationService(store, sparql, http_client)
+    local_app.state.relevance = KeepAllRelevance()
     local_app.state.http_client = http_client
     async with httpx.AsyncClient(transport=ASGITransport(app=local_app), base_url="http://test") as client:
         yield client
@@ -87,8 +89,8 @@ async def test_dig_hydrates_every_page(stub_api, request):
         json={"categories": [CATEGORY], "max_depth": 1},
     )
     assert response.status_code == 200
-    # exists ASK + sub-categories + member articles, then 4 synonym lookups per page
-    assert sparql.calls == 3 + 4 * DIG_PAGES
+    # exists ASK + sub-categories + member articles, then 3 synonym lookups per page
+    assert sparql.calls == 3 + 3 * DIG_PAGES
 
 
 @pytest.mark.parametrize("stub_api", [StubSparqlClient(exists=True)], indirect=True)
@@ -96,8 +98,8 @@ async def test_hydrate_synonyms_reports_calls_used(stub_api):
     response = await stub_api.post("/api/v1/hydrate-synonyms", json={"entity": "Helium"})
     assert response.status_code == 200
     body = response.json()
-    # labels, alt names, redirects, disambiguations
-    assert body["sparql_calls_used"] == 4
+    # labels, alt names, redirects
+    assert body["sparql_calls_used"] == 3
 
 
 @pytest.mark.parametrize(

@@ -35,10 +35,14 @@ Two terms used throughout: **[DBpedia](https://www.dbpedia.org/about/)** is a ma
    fetch its sub-categories (`skos:broader`) and member articles
    (`dct:subject`). The result is stored in an in-memory graph.
 4. **Walk** - the cached graph is traversed down to `max_depth`, collecting
-   categories and/or pages according to the flags in the request.
-5. **Hydrate synonyms** - for every collected node, four SPARQL calls fetch
+   categories and/or pages according to the flags in the request. Every node
+   below the seed's direct children is scored for relevance to the seed by a
+   local sentence-transformer; off-topic nodes are dropped and off-topic
+   categories are not descended into (see [Relevance filter](#relevance-filter)).
+5. **Hydrate synonyms** - for every collected node, three SPARQL calls fetch
    labels (`rdfs:label`), alternate names (`dbo:alias`, `dbp:name`,
-   `dbp:alternateName`, `foaf:name`), redirects and disambiguations.
+   `dbp:alternateName`, `foaf:name`) and redirects, cleaned as described in
+   [Concepts](concepts.md#surface-texts-every-name-for-a-thing).
 6. **Respond** - one document per node, with its synonyms grouped together.
 
 The graph is saved to a JSON file after each hydration step, so a repeat dig
@@ -60,6 +64,25 @@ In words: the seed is checked, its part of the category graph is fetched once an
 descends one more level of sub-categories. The traversal always descends into
 sub-categories, even when `return_categories` is `false`, because pages can
 live deeper down.
+
+### Relevance filter
+
+Category trees drift: a few levels below `Category:Food_ingredients` they reach
+wild plum species and TV shows. `/dig` scores each category and page against the
+seed's subject with `BAAI/bge-base-en-v1.5`, run locally on CPU (pages are read
+with the start of their Wikipedia abstract), and drops nodes below a fixed
+threshold. The seed's direct children are always kept. The filter is always on;
+its model and threshold are fixed in `concept_digger/relevance.py`, not settings,
+because they were chosen together by benchmark. It is tuned to keep at least 90%
+of on-topic nodes, so it removes clear drift rather than every off-topic node.
+Benchmark, numbers and limits: [relevance-filter.md](relevance-filter.md).
+To measure how off-topic a dug graph is: [benchmarking.md](benchmarking.md).
+
+Dropped nodes stay in the graph cache, marked off-topic for the seed that
+dropped them: `/graph` and `/graph/data` hide them when that seed is the root,
+and `/export` applies the same filter. Other seeds still see them. Pages scored
+on their title alone (abstract not fetched yet) are dropped from that response
+but not marked.
 
 ### Graph model
 
@@ -126,13 +149,14 @@ loaded into [Elasticsearch](https://en.wikipedia.org/wiki/Elasticsearch) (abridg
 | `entity_url` | Wikipedia URL for the node, e.g. `https://en.wikipedia.org/wiki/Ben_oil` |
 | `entity` | The node's local name (`Ben_oil`, `Category:Spices`) |
 | `surface_text[].text` | A lowercase synonym for that node, unique within the document |
-| `surface_text[].how_this_record` | Where the synonym came from: `rdfs:label`, `alt_name`, `redirect` or `disambiguation` |
+| `surface_text[].how_this_record` | Where the synonym came from: `rdfs:label`, `alt_name` or `redirect` |
 | `seed_category` | The category you dug that led to this node |
 
 The array is not ordered. A node reachable from several seeds appears once per
 seed. Nodes without any synonym are left out. The same documents are written to
 `data/exports/<Seed>_<timestamp>_<id>.json`, one file per seed; `POST /api/v1/export`
-writes that file from the cache alone.
+writes that file from the cache alone. Only nodes the [relevance filter](#relevance-filter)
+keeps are returned.
 
 Status codes:
 
@@ -147,6 +171,8 @@ Status codes:
 ### `POST /api/v1/export`
 
 Writes cached `/dig`-format records to `data/exports/` for one category. No SPARQL.
+It applies the same [relevance filter](#relevance-filter) as `/dig` while walking the
+cache, so off-topic nodes are left out, including ones cached before the filter existed.
 After each write, older files are pruned so at most `EXPORT_MAX_FILES` remain.
 
 ```json
@@ -221,7 +247,9 @@ Each node has `id`, `entity_url`, `type`, `synonyms`, the hydration flags, and:
 | `abstract_fetched_at` | Date the abstract was fetched (`YYYY-MM-DD`), or `null` |
 | `abstract_hydrated` | `true` once Wikipedia was asked. Tells "has no abstract" (`true`) from "not fetched yet" (`false`) |
 
-Both graph endpoints only read the cache. They never call SPARQL. If the root
+Both graph endpoints only read the cache. They never call SPARQL. They hide nodes
+the latest `/dig` of `root` marked off-topic, with anything reachable only through
+them ([relevance filter](#relevance-filter)); other roots still show them. If the root
 has not been hydrated yet, the result is empty with a note; run
 `/hydrate-category` or `/dig` first. `depth` is capped at
 `MAX_DEPTH_HARD_CAP + 1`.
@@ -326,8 +354,10 @@ from concept_digger.graph_data import build_graph_data     # the /graph/data pay
 ```
 
 Settings are read from the environment when `concept_digger.config` is first imported, as for
-the service. The library needs only `fastapi`, `httpx` and `networkx`; the `server` extra adds
-`uvicorn`. ConceptDigger is [AGPL-3.0](https://www.gnu.org/licenses/agpl-3.0.html): a service that links it is covered by the licence too.
+the service. The library needs `fastapi`, `httpx`, `networkx` and `sentence-transformers`
+(install CPU-only torch first: `pip install torch --index-url https://download.pytorch.org/whl/cpu`);
+the `server` extra adds `uvicorn`. `run_dig` loads the relevance model on first use (pass
+`relevance=` to share one `RelevanceFilter`). ConceptDigger is [AGPL-3.0](https://www.gnu.org/licenses/agpl-3.0.html): a service that links it is covered by the licence too.
 
 ## Project structure
 
@@ -337,6 +367,7 @@ concept_digger/
   config.py          Environment-driven settings
   category.py        Input normalization and validation
   dig.py             Traversal and output building for /dig
+  relevance.py       Local sentence-transformer relevance filter used by /dig
   export.py          JSON file export and cache-only traversal for /export
   hydration.py       SPARQL call counter and hydration of structure, synonyms and abstracts
   sparql_client.py   Async SPARQL client with throttling and retries

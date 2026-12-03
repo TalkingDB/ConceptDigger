@@ -9,6 +9,7 @@ Run directly with:
     uvicorn concept_digger.main:app --host 0.0.0.0 --port 5007
 
 """
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -26,6 +27,7 @@ from .config import settings
 from .export import list_export_files
 from .graph_store import GraphStore
 from .hydration import HydrationService
+from .relevance import default_filter
 from .routers import dig, health, hydrate, graph, graph_data, synonyms
 from .routers.synonyms import patch_openapi_file_enum
 from .sparql_client import SparqlTransientError, sparql_client
@@ -39,6 +41,9 @@ async def lifespan(app: FastAPI):
         timeout=httpx.Timeout(settings.sparql_timeout_seconds, connect=10.0, pool=10.0),
     )
     hydration = HydrationService(store, sparql_client, http_client, wikipedia_client)
+    # Loaded at startup, not on the first /dig: a model that can't load fails the boot instead
+    # of a request, and every request shares the one model and its embedding cache.
+    app.state.relevance = await asyncio.to_thread(default_filter)
 
     app.state.store = store
     app.state.hydration = hydration

@@ -12,6 +12,7 @@ new nodes/edges/synonyms into the GraphStore. Two mechanisms live here:
 """
 import datetime as dt
 import logging
+import re
 from dataclasses import dataclass
 from typing import Iterable, List, Optional, Tuple
 
@@ -31,8 +32,72 @@ logger = logging.getLogger(__name__)
 
 SOURCE_LABEL = "rdfs:label"
 SOURCE_ALT_NAME = "alt_name"
-SOURCE_DISAMBIGUATION = "disambiguation"
 SOURCE_REDIRECT = "redirect"
+
+# Synonym cleaning, applied before synonyms are stored. Disambiguation pages are not read at all:
+# their titles are mostly generic words ("gum", "montreal", "al") shared by many entities.
+# Infobox alt names often hold several names in one string, or a botanical name with its
+# author and rank ("cinnamomum burmanni var. chinense", "typha gracilis (rchb.)").
+_ALT_NAME_SPLIT = re.compile(r"\s*[\n*;/]\s*")
+# A comma before a space or at the end ("plantaginea,\n"): "1,2-propanediol" stays whole.
+_COMMA_SPLIT = re.compile(r"\s*,(?:\s+|$)")
+_TAXON_RANK = re.compile(r"\s+(?:var|subvar|subsp|ssp|f|nom|sensu)\.\s.*$")
+_TRAILING_PARENS = re.compile(r"\s+\([^()]*\)$")
+_TRAILING_ABBREVIATIONS = re.compile(r"(?:\s+\S+\.)+$")
+# A salt of several cations names them in a comma list before the shared anion
+# ("sodium, potassium tartrate"): one name, not "sodium" plus "potassium tartrate".
+_CATIONS = frozenset({
+    "aluminium", "aluminum", "ammonium", "calcium", "copper", "iron", "lithium", "magnesium",
+    "manganese", "potassium", "sodium", "zinc",
+})
+# Redirects that are not other names for the page: catalogue codes, sub-topics, and titles whose
+# qualifier names a different thing ("madras (beverage)" -> Cape Codder).
+_JUNK_REDIRECT = re.compile(
+    r"\batc(?:vet)? code\b|^(?:lists?|history|outline) of |^former \w+ of |\s\([^()]*\)$"
+)
+
+
+def _split_names(raw: str) -> Iterable[str]:
+    for piece in _ALT_NAME_SPLIT.split(raw):
+        parts = [p for p in _COMMA_SPLIT.split(piece) if p]
+        last = parts[-1].split() if parts else []
+        if len(parts) > 1 and len(last) > 1 and all(p in _CATIONS for p in parts[:-1] + last[:1]):
+            yield ", ".join(parts)  # a salt of several cations
+        else:
+            yield from parts
+
+
+def _strip_trailing_abbreviations(name: str) -> str:
+    """Strip trailing author, company and rank abbreviations ("granadilla mill.",
+    "sorghum saccharatum pers.", "givaudan s.a."). A single letter after a single word is part of
+    the name ("vitamin a."): only its period goes. "l." is the exception (Linnaeus, as in
+    "capsicum l.")."""
+    match = _TRAILING_ABBREVIATIONS.search(name)
+    if not match:
+        return name
+    rest, tail = name[:match.start()], match.group().strip()
+    single_word = len(rest.split()) == 1 and not rest.endswith(".")  # "c. a." is genus + species
+    if single_word and len(tail) == 2 and tail[0].isalpha() and tail != "l.":
+        return name[:-1]
+    return rest
+
+
+def clean_alt_names(names: Iterable[str]) -> List[str]:
+    """Split multi-name strings and strip botanical authors and ranks."""
+    cleaned = []
+    for raw in names:
+        for name in _split_names(raw.lower()):
+            name = _TAXON_RANK.sub("", " ".join(name.split()))
+            name = _strip_trailing_abbreviations(_TRAILING_PARENS.sub("", name)).strip()
+            if name:
+                cleaned.append(name)
+    return cleaned
+
+
+def keep_redirect(page: str, text: str) -> bool:
+    """False for a redirect that is not another name for `page` (see _JUNK_REDIRECT). Redirects
+    into a "List of ..." / "Lists of ..." page are dropped: every listed item points there."""
+    return not page.startswith(("List_of", "Lists_of")) and not _JUNK_REDIRECT.search(text)
 
 # Saving the whole graph cache is the slow part of a large abstract backfill,
 # so it is saved every this many Wikipedia batches instead of after each one.
@@ -252,7 +317,7 @@ class HydrationService:
         return report
 
     # ------------------------------------------------------------------
-    # synonyms: rdfs:label, alt names, redirects, disambiguations
+    # synonyms: rdfs:label, alt names, redirects
     # ------------------------------------------------------------------
     async def hydrate_synonyms(self, local_name: str, budget: SparqlBudget) -> int:
         key = f"synonyms:{local_name}"
@@ -263,7 +328,7 @@ class HydrationService:
             return 0
 
         collected: List[Tuple[str, str]] = []
-        # Only mark the node hydrated once every one of the four lookups
+        # Only mark the node hydrated once every one of the three lookups
         # below has completed. If one fails transiently, the node stays
         # unmarked so a later /dig retries it instead of leaving it
         # under-enriched forever.
@@ -277,7 +342,7 @@ class HydrationService:
         
         alt_names, ok = await self._lookup("alt-names", local_name, self.sparql_client.fetch_alt_names, budget=budget)
         if ok:
-            collected += [(name.lower(), SOURCE_ALT_NAME) for name in (alt_names or [])]
+            collected += [(name, SOURCE_ALT_NAME) for name in clean_alt_names(alt_names or [])]
         else:
             all_lookups_completed = False
         
@@ -285,24 +350,11 @@ class HydrationService:
             "redirects", local_name, self.sparql_client.fetch_redirect_sources, budget=budget
         )
         if ok:
-            collected += [
-                (convert_entity_uri_to_label(s), SOURCE_REDIRECT) for s in (redirect_sources or [])
-            ]
+            redirects = [convert_entity_uri_to_label(s) for s in (redirect_sources or [])]
+            collected += [(r, SOURCE_REDIRECT) for r in redirects if keep_redirect(local_name, r)]
         else:
             all_lookups_completed = False
         
-        disambig_sources, ok = await self._lookup(
-            "disambiguations", local_name, self.sparql_client.fetch_disambiguation_sources, budget=budget
-        )
-        if ok:
-            collected += [
-                (convert_entity_uri_to_label(s), SOURCE_DISAMBIGUATION)
-                for s in (disambig_sources or [])
-            ]
-        else:
-            all_lookups_completed = False
-        
-
         async with self.store.write_lock():
             self.store.ensure_node(local_name, SOURCE_LABEL)
             added = self.store.add_synonyms(local_name, collected)

@@ -8,14 +8,19 @@ Node attributes:
     synonyms:            list[[surface_text, source_tag]]
     structure_hydrated:   bool — have we fetched this node's children from SPARQL?
     synonyms_hydrated:    bool — have we fetched this node's labels/alt-names/
-                           redirects/disambiguations from SPARQL?
+                           redirects from SPARQL?
     abstract:             str | None — the page's Wikipedia intro text (raw,
                            unreviewed); None if the page has none
     abstract_fetched_at:  ISO date the abstract was fetched
     abstract_hydrated:    bool — have we asked Wikipedia for this abstract?
                            Category nodes are never hydrated.
+    off_topic_for:        list[str] — seeds whose latest /dig found this node
+                           off-topic (relevance.py). Absent when none did.
 
 Design notes:
+- Relevance is per seed, so /dig never deletes the nodes its filter drops: it
+  marks them off-topic for that seed (mark_relevance), and the graph views hide
+  them only when that seed is the root. Another seed still sees them.
 - The graph boots empty and is populated lazily. On startup we try to load a
   previously persisted JSON cache; if none exists, we start from nothing —
   the very first /dig naming an unseen category is what triggers hydration.
@@ -30,7 +35,7 @@ import asyncio
 import json
 import os
 import time
-from typing import Callable, Coroutine, Dict, List, Optional, Tuple
+from typing import Callable, Coroutine, Dict, Iterable, List, Optional, Tuple
 
 import networkx as nx
 
@@ -134,6 +139,11 @@ class GraphStore:
     def is_abstract_hydrated(self, uri: str) -> bool:
         return self.graph.has_node(uri) and self.graph.nodes[uri].get("abstract_hydrated", False)
 
+    def abstract(self, uri: str) -> Optional[str]:
+        if not self.graph.has_node(uri):
+            return None
+        return self.graph.nodes[uri].get("abstract")
+
     def set_abstract(self, uri: str, abstract: Optional[str], fetched_at: str) -> None:
         node = self.graph.nodes[uri]
         node["abstract"] = abstract
@@ -185,6 +195,26 @@ class GraphStore:
             return False
         self.graph.add_edge(parent, child)
         return True
+
+    def is_off_topic(self, uri: str, seed: str) -> bool:
+        """Did the latest /dig of `seed` find this node off-topic?"""
+        return self.graph.has_node(uri) and seed in self.graph.nodes[uri].get("off_topic_for", ())
+
+    def mark_relevance(self, seed: str, kept: Iterable[str], dropped: Iterable[str]) -> None:
+        """Record one /dig's decisions for `seed`: `dropped` nodes become off-topic for it,
+        `kept` nodes stop being so. Other seeds' marks are left alone."""
+        for uri in kept:
+            if self.graph.has_node(uri):
+                marks = self.graph.nodes[uri].get("off_topic_for")
+                if marks and seed in marks:
+                    marks.remove(seed)
+                    if not marks:
+                        del self.graph.nodes[uri]["off_topic_for"]
+        for uri in dropped:
+            if self.graph.has_node(uri):
+                marks = self.graph.nodes[uri].setdefault("off_topic_for", [])
+                if seed not in marks:
+                    marks.append(seed)
 
     def mark_structure_hydrated(self, uri: str) -> None:
         self.graph.nodes[uri]["structure_hydrated"] = True

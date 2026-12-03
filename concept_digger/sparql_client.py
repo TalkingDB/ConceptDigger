@@ -10,13 +10,12 @@ of the legacy bulk .nt dump files:
                                                               other/native/former/taxonomic
                                                               name properties)
     redirects_en.nt                -> fetch_redirect_sources    (dbo:wikiPageRedirects)
-    disambiguations_en.nt          -> fetch_disambiguation_sources (dbo:wikiPageDisambiguates)
 
 bold_keywords.nt has no SPARQL equivalent — it was mined from raw Wikipedia
 XML dumps by wikipedia_bold_to_ntriple_file.py, which stays a standalone,
 decoupled offline tool (see that file). It is not part of live hydration.
 
-Note on direction for redirects/disambiguations: the legacy code read
+Note on direction for redirects: the legacy code read
 "<subject> predicate <object>" and attached the *subject's* URI-derived label
 as a synonym of the *object* (e.g. a redirect page's name becomes an
 alternate name for the canonical page it points to). To reproduce that for
@@ -215,11 +214,6 @@ class SparqlClient:
 
     async def fetch_redirect_sources(self, client: httpx.AsyncClient, local_name: str) -> List[str]:
         q = f"SELECT DISTINCT ?s WHERE {{ ?s dbo:wikiPageRedirects {_to_full_uri(local_name)} }}"
-        rows = await self._run(client, q)
-        return [_local_name_from_uri(r["s"]["value"]) for r in rows]
-
-    async def fetch_disambiguation_sources(self, client: httpx.AsyncClient, local_name: str) -> List[str]:
-        q = f"SELECT DISTINCT ?s WHERE {{ ?s dbo:wikiPageDisambiguates {_to_full_uri(local_name)} }}"
         rows = await self._run(client, q)
         return [_local_name_from_uri(r["s"]["value"]) for r in rows]
 

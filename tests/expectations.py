@@ -29,7 +29,7 @@ from tests.live_harness import (
     endpoint_problem,
 )
 
-ALLOWED_SOURCES = {"rdfs:label", "alt_name", "redirect", "disambiguation"}
+ALLOWED_SOURCES = {"rdfs:label", "alt_name", "redirect"}
 DOCUMENT_KEYS = {"entity_url", "entity", "surface_text", "seed_category"}
 SURFACE_FORM_KEYS = {"text", "how_this_record"}
 CATEGORY_PREFIX = f"{WIKIPEDIA_BASE_URL}Category:"
@@ -155,7 +155,7 @@ def dig_checks(case: Case, expected: dict, run: CaseRun) -> list[Check]:
     checks.append(Check("entity_url is an Wikipedia URL", not bad, f"{len(bad)} violation(s)" if bad else ""))
 
     bad = [r for r in records if r.get("how_this_record") not in ALLOWED_SOURCES]
-    checks.append(Check("how_this_record is one of rdfs:label/alt_name/redirect/disambiguation", not bad,
+    checks.append(Check("how_this_record is one of rdfs:label/alt_name/redirect", not bad,
                         f"unexpected: {sorted({str(r.get('how_this_record')) for r in bad})}" if bad else ""))
 
     bad = [r for r in records if r.get("surface_text") != str(r.get("surface_text", "")).lower()]

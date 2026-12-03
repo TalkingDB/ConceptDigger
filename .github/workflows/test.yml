@@ -18,6 +18,13 @@ jobs:
         with:
           python-version: "3.12"
 
+      # The relevance model (~440 MB) is downloaded from Hugging Face on first use.
+      - name: Cache the relevance model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-${{ hashFiles('concept_digger/relevance.py') }}
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip

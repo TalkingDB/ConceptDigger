@@ -7,7 +7,7 @@ addition is a thin recording layer so the HTML report can show exactly which
 queries were sent and how the endpoint answered.
 
 Parallel cases share one in-flight SPARQL lock. The public endpoint times out
-when several reverse lookups (redirects / disambiguations) run at once.
+when several reverse lookups (redirects) run at once.
 """
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ from concept_digger.config import settings
 from concept_digger.dig import DigResponse
 from concept_digger.graph_store import GraphStore
 from concept_digger.hydration import HydrationService
+from concept_digger.relevance import default_filter
 from concept_digger.main import app
 from concept_digger.sparql_client import SparqlClient, SparqlTransientError
 
@@ -120,7 +121,7 @@ class Case:
     return_pages: bool
     description: str = ""
     # "category" digs a Wikipedia category. "article" hydrates one article's
-    # label, alternate names, redirects and disambiguation text.
+    # label, alternate names and redirects.
     kind: str = "category"
 
     @property
@@ -210,7 +211,6 @@ def _kind(query: str) -> str:
         return "ASK category exists"
     for needle, label in (
         ("wikiPageRedirects", "redirect sources"),
-        ("wikiPageDisambiguates", "disambiguation sources"),
         ("dbo:alias", "alternative names"),
         ("rdfs:label", "labels (rdfs:label)"),
         ("dct:subject", "member articles (dct:subject)"),
@@ -299,6 +299,7 @@ class LiveStack:
         self.app.state = State()
         self.app.state.store = self.store
         self.app.state.hydration = self.hydration
+        self.app.state.relevance = default_filter()  # the real model: live tests are end to end
         self.app.state.http_client = self.http
         self.api = httpx.AsyncClient(
             transport=ASGITransport(app=self.app), base_url="http://concept-digger.test", timeout=None

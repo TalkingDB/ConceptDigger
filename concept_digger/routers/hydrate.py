@@ -4,7 +4,7 @@ POST /api/v1/hydrate-category  — replaces legacy `insert-nodes`. Pre-warms
     subcategories) directly, without needing a /dig call to trigger it.
 
 POST /api/v1/hydrate-synonyms  — replaces legacy `assign-synonym-from-*`.
-    Pre-warms label/alt-name/redirect/disambiguation synonyms for one
+    Pre-warms label/alt-name/redirect synonyms for one
     entity (category or page).
 
 Both report how many live SPARQL calls they made (`sparql_calls_used`).

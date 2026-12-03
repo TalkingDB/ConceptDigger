@@ -17,8 +17,9 @@ A [REST](https://developer.mozilla.org/en-US/docs/Glossary/REST) service that wa
 ## What it does
 
 - **Dig** a category to the depth you choose ([concepts](docs/concepts.md#wikipedia-categories)).
-- **Name** every member: labels, alternate names, redirects and disambiguation pages ([surface texts](docs/concepts.md#surface-texts-every-name-for-a-thing)).
+- **Name** every member: labels, alternate names and redirects ([surface texts](docs/concepts.md#surface-texts-every-name-for-a-thing)).
 - **Cache** what it found, so the second dig is fast ([hydration and the cache](docs/concepts.md#hydration-and-the-cache)).
+- **Filter** off-topic members with a local model, so a dig doesn't drift into unrelated subjects ([relevance filter](docs/relevance-filter.md)).
 
 ## Try it
 
@@ -40,6 +41,8 @@ Feeds synonyms to [package-named-entity-linker](https://github.com/TalkingDB/pac
 | :--- | :--- |
 | [Concepts](docs/concepts.md) | learn the ideas in plain words |
 | [Troubleshooting](docs/troubleshooting.md) | fix a problem |
+| [Relevance filter](docs/relevance-filter.md) | see how off-topic nodes are dropped, and the benchmark behind it |
+| [Benchmarking](docs/benchmarking.md) | measure how off-topic a dug graph is |
 | [Full reference](docs/reference.md) | read everything that used to be on this page |
 | [All docs](docs/README.md) | see every page |
 

@@ -8,6 +8,8 @@ The [README](../README.md) is the reference: every endpoint, setting and command
 | Run it | [README › Running it](reference.md#running-it) |
 | Call the API | [README › API](reference.md#api) |
 | Fix a problem | [Troubleshooting](troubleshooting.md) |
+| See how off-topic nodes are dropped from a dig | [Relevance filter](relevance-filter.md) |
+| Measure how off-topic a dug graph is | [Benchmarking](benchmarking.md) |
 | Edit a diagram | [Diagram sources](diagrams/README.md) |
 
 Also: [Full reference](reference.md), everything that used to be on the front page.
