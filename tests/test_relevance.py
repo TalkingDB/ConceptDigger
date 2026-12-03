@@ -245,12 +245,14 @@ class DropListSeed:
     def __init__(self, drop):
         self.drop = drop
         self.decided = {}
+        self.calls = []  # the nodes passed to each keep() call
 
     @property
     def dropped(self):
         return sum(not kept for kept in self.decided.values())
 
     async def keep(self, nodes):
+        self.calls.append(list(nodes))
         self.decided.update({u: u not in self.drop for u in nodes})
         return {u for u in nodes if u not in self.drop}
 
@@ -260,9 +262,14 @@ class DropListRelevance:
 
     def __init__(self, drops):
         self.drops = drops
+        self.seeds = []
 
     def for_seed(self, seed):
-        return DropListSeed(self.drops.get(seed, set()))
+        self.seeds.append(DropListSeed(self.drops.get(seed, set())))
+        return self.seeds[-1]
+
+    def scored(self):
+        return [u for s in self.seeds for call in s.calls for u in call]
 
 
 class SharedTreeSparql(TreeSparql):
@@ -278,11 +285,11 @@ class FakeWikipedia:
         return {name: f"{name.replace('_', ' ')} is a thing." for name in local_names}
 
 
-async def _dig(store, sparql, drops, items, wikipedia=None):
+async def _dig(store, sparql, drops, items, wikipedia=None, relevance=None):
     async with httpx.AsyncClient() as http_client:
         hydration = HydrationService(store, sparql, http_client, wikipedia)
         return await run_dig(hydration, store, items, SparqlBudget(), fixed=True,
-                             relevance=DropListRelevance(drops))
+                             relevance=relevance or DropListRelevance(drops))
 
 
 async def test_dig_marks_drops_per_seed_and_deletes_nothing(tmp_path):
@@ -323,3 +330,108 @@ async def test_pages_dropped_without_their_abstract_are_not_marked(tmp_path):
     assert "Fruit_fly" not in {d.entity for d in result.data}
     assert not store.is_off_topic("Fruit_fly", "Category:Fruits")
     assert store.is_off_topic("Category:Berries", "Category:Fruits")  # categories: title by design
+
+
+# --------------------------------------------------------------------------- cycles and pages
+
+
+class CyclicTreeSparql(TreeSparql):
+    """Wikipedia's category graph is not a tree. Here "Short" is reached at depth 2 (through
+    "Deep") before depth 1, "Shared" is reached through two parents, and "Sub" links back to
+    the seed."""
+
+    TREE = {
+        "Category:Root": (["Category:Deep", "Category:Short"], ["Root_page"]),
+        "Category:Deep": (["Category:Short", "Category:Shared"], ["Deep_page"]),
+        "Category:Short": (["Category:Sub", "Category:Shared"], ["Short_page"]),
+        "Category:Shared": ([], ["Shared_page"]),
+        "Category:Sub": (["Category:Root"], ["Bottom"]),
+    }
+
+
+SEED = "Category:Root"
+
+
+async def test_a_cycle_back_to_the_seed_never_scores_or_marks_the_seed(tmp_path):
+    # Reproduces the review: a relevance filter that would drop the seed if asked (as the real
+    # one can, at a high threshold) used to mark the seed off-topic for itself.
+    store = GraphStore(str(tmp_path / "graph_cache.json"))
+    relevance = DropListRelevance({SEED: {SEED}})
+    result = await _dig(store, CyclicTreeSparql(), None, [(SEED, 3, 1, 1)], relevance=relevance)
+    assert SEED not in relevance.scored()
+    assert SEED not in {d.entity for d in result.data}
+    assert not store.is_off_topic(SEED, SEED)
+
+
+async def test_each_category_is_expanded_once_unless_reached_shallower(tmp_path):
+    store = GraphStore(str(tmp_path / "graph_cache.json"))
+    relevance = DropListRelevance({})
+    result = await _dig(store, CyclicTreeSparql(), None, [(SEED, 2, 1, 1)], relevance=relevance)
+    calls = [call for s in relevance.seeds for call in s.calls]
+    # Shared is reached through Deep and through Short, both at depth 2: expanded once
+    assert sum("Shared_page" in call for call in calls) == 1
+    # Short is reached at depth 2 first, where its sub-category Sub is too deep to expand; it is
+    # expanded again when reached at depth 1, so Sub's page is still found
+    assert sum("Short_page" in call for call in calls) == 2
+    assert "Bottom" in {d.entity for d in result.data}
+
+
+async def test_collect_from_cache_handles_cycles_like_dig(tmp_path):
+    store = GraphStore(str(tmp_path / "graph_cache.json"))
+    for parent, (subcats, pages) in CyclicTreeSparql.TREE.items():
+        store.ensure_node(parent, "rdfs:label")
+        for child in subcats + pages:
+            store.ensure_node(child, "rdfs:label")
+            store.ensure_edge(parent, child)
+    relevance = DropListRelevance({SEED: {SEED}})
+    docs = await collect_from_cache(store, SEED, 2, return_categories=True, return_pages=True,
+                                    relevance=relevance)
+    entities = {d["entity"] for d in docs}
+    assert SEED not in relevance.scored() and SEED not in entities
+    assert "Bottom" in entities
+    assert sum("Shared_page" in call for call in relevance.seeds[0].calls) == 1
+
+
+class RecordingWikipedia(FakeWikipedia):
+    def __init__(self):
+        self.requested = []
+
+    async def fetch_abstracts(self, client, local_names):
+        self.requested += list(local_names)
+        return await super().fetch_abstracts(client, local_names)
+
+
+async def test_pages_below_the_seed_are_not_fetched_or_scored_when_not_returned(tmp_path):
+    store = GraphStore(str(tmp_path / "graph_cache.json"))
+    wikipedia = RecordingWikipedia()
+    relevance = DropListRelevance({})
+    result = await _dig(store, CyclicTreeSparql(), None, [(SEED, 3, 1, 0)], wikipedia, relevance)
+    # the seed's own pages are still fetched and scored: they are part of the anchor
+    assert wikipedia.requested == ["Root_page"]
+    assert set(relevance.scored()) & {"Deep_page", "Short_page", "Shared_page", "Bottom"} == set()
+    assert {d.entity for d in result.data} == {
+        "Category:Deep", "Category:Short", "Category:Shared", "Category:Sub",
+    }
+
+
+async def test_pages_below_the_seed_are_fetched_and_scored_when_returned(tmp_path):
+    store = GraphStore(str(tmp_path / "graph_cache.json"))
+    wikipedia = RecordingWikipedia()
+    relevance = DropListRelevance({})
+    await _dig(store, CyclicTreeSparql(), None, [(SEED, 3, 1, 1)], wikipedia, relevance)
+    assert set(wikipedia.requested) == {"Root_page", "Deep_page", "Short_page", "Shared_page", "Bottom"}
+    assert {"Deep_page", "Short_page", "Shared_page", "Bottom"} <= set(relevance.scored())
+
+
+async def test_collect_from_cache_skips_unreturned_pages_below_the_seed(tmp_path):
+    store = GraphStore(str(tmp_path / "graph_cache.json"))
+    for parent, (subcats, pages) in CyclicTreeSparql.TREE.items():
+        store.ensure_node(parent, "rdfs:label")
+        for child in subcats + pages:
+            store.ensure_node(child, "rdfs:label")
+            store.ensure_edge(parent, child)
+    relevance = DropListRelevance({})
+    await collect_from_cache(store, SEED, 3, return_categories=True, return_pages=False,
+                             relevance=relevance)
+    assert "Root_page" in relevance.scored()
+    assert not set(relevance.scored()) & {"Deep_page", "Short_page", "Shared_page", "Bottom"}

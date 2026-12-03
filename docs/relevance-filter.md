@@ -24,6 +24,11 @@ it from [`concept_digger/dig.py`](../concept_digger/dig.py).
   them also protects ambiguous titles: `Category:Krypton` (also Superman's planet) scores 0.61.
 - Abstracts are fetched before a page is scored, within the existing `ABSTRACTS_PER_REQUEST`
   budget. Past the budget, or while Wikipedia is down, pages are scored on their title alone.
+- With `return_pages` off, pages below the seed's direct children are neither scored nor fetched:
+  a page leads the dig nowhere, so it would only spend the abstract budget. The seed's own pages
+  are still scored, as they are part of the anchor.
+- The seed is never scored against itself, even when a category cycle leads back to it, and each
+  category is expanded once (again only if reached at a shallower depth, which can reach further).
 - The model is loaded once at startup and baked into the Docker image.
 - Nothing is deleted from the graph cache, because relevance depends on the seed: a node dropped
   from a Flavors dig may belong in a Scottish_cuisine dig. A `/dig` marks the nodes it dropped as

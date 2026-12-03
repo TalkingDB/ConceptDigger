@@ -19,7 +19,7 @@ In words: categories hold sub-categories and articles; digging means walking dow
 
 ## It is a graph, not a tree
 
-A category can have several parents, and following parents can lead back to where you started (a **cycle**). So a walk that never remembers where it has been can loop forever. ConceptDigger keeps a set of the nodes it has already visited ([graph_store.py](../concept_digger/graph_store.py)), so each node is collected once. It also means a category's members are not always *kinds of* the category: "Finance by country" holds countries' finance articles, not kinds of finance.
+A category can have several parents, and following parents can lead back to where you started (a **cycle**). So a walk that never remembers where it has been can loop forever. ConceptDigger remembers the nodes it has already visited ([graph_store.py](../concept_digger/graph_store.py)), and a dig remembers the shallowest depth it expanded each category at ([dig.py](../concept_digger/dig.py)), so each category is expanded once, or again only when reached closer to the seed. It also means a category's members are not always *kinds of* the category: "Finance by country" holds countries' finance articles, not kinds of finance.
 
 ## DBpedia and SPARQL
 
@@ -53,7 +53,7 @@ Names are cleaned before they are stored. Alternate names that hold several name
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/how-a-dig-uses-the-cache-dark.svg">
-  <img alt="A dig request names a category. If its structure is not in the cache, two SPARQL calls fetch its sub-categories and articles. The cached graph is walked to the requested depth. For each collected node whose synonyms are not cached, four SPARQL calls fetch its names. The cache is saved to a JSON file, and the response lists each node with its names." src="images/how-a-dig-uses-the-cache.svg">
+  <img alt="A dig request names a category. If its structure is not in the cache, two SPARQL calls fetch its sub-categories and articles. The cached graph is walked to the requested depth. For each collected node whose synonyms are not cached, three SPARQL calls fetch its names. The cache is saved to a JSON file, and the response lists each node with its names." src="images/how-a-dig-uses-the-cache.svg">
 </picture>
 
 <sub>Diagram source: [how-a-dig-uses-the-cache.mmd](diagrams/how-a-dig-uses-the-cache.mmd). Edit it and re-render with the steps in [docs/diagrams](diagrams/README.md).</sub>

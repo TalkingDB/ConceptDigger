@@ -13,6 +13,8 @@ RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/wh
 # without reaching Hugging Face and every replica runs the exact benchmarked revision.
 RUN python -c "from concept_digger.relevance import default_filter; default_filter()"
 
+ENV HF_HUB_OFFLINE=1
+
 ENV PORT=5007
 EXPOSE 5007
 

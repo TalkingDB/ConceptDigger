@@ -66,6 +66,31 @@ class AbstractBudget:
         self.remaining = limit
 
 
+def candidate_children(
+    children: List[str], seed: str, cur_depth: int, return_pages: bool,
+) -> List[str]:
+    """The children worth scoring. The seed itself is left out (Wikipedia's category graph has
+    cycles, and a cycle back to the seed would otherwise score it against itself). Below the
+    seed's direct children, pages are left out when they are not returned: a page has no children
+    to lead the dig anywhere, so scoring it, and fetching its abstract, would be wasted. The
+    seed's direct pages are always scored, as their centroid is part of the anchor."""
+    return [
+        c for c in children
+        if c != seed and (return_pages or cur_depth == 0 or c.startswith("Category:"))
+    ]
+
+
+def should_expand(expanded: Dict[str, int], node: str, cur_depth: int) -> bool:
+    """Whether to expand `node` reached at `cur_depth`, recording it if so. Categories can be
+    reached by several paths and through cycles: one already expanded at this depth or
+    shallower has nothing more to give, while one reached shallower than before can now reach
+    further down within max_depth."""
+    if expanded.get(node, cur_depth + 1) <= cur_depth:
+        return False
+    expanded[node] = cur_depth
+    return True
+
+
 async def _relevant_children(
     hydration: HydrationService,
     store: GraphStore,
@@ -101,12 +126,18 @@ async def _enumerate_descendants(
     collected: List[Tuple[str, str]],
     relevance: SeedRelevance,
     abstracts: AbstractBudget,
+    expanded: Dict[str, int],
 ) -> None:
+    if not should_expand(expanded, node, cur_depth):
+        return
     if not store.is_structure_hydrated(node):
         await hydration.hydrate_category_structure(node, budget)
 
     all_children = store.children(node)
-    children = await _relevant_children(hydration, store, relevance, all_children, abstracts)
+    children = await _relevant_children(
+        hydration, store, relevance,
+        candidate_children(all_children, seed, cur_depth, return_pages), abstracts,
+    )
     logger.info(
         "dig progress: %s depth=%s/%s children=%s relevant=%s collected=%s sparql=%s",
         node, cur_depth, max_depth, len(all_children), len(children), len(collected), budget.used,
@@ -123,6 +154,7 @@ async def _enumerate_descendants(
                 await _enumerate_descendants(
                     hydration, store, child, cur_depth + 1, max_depth,
                     return_categories, return_pages, budget, seed, collected, relevance, abstracts,
+                    expanded,
                 )
         else:
             if return_pages:
@@ -137,15 +169,16 @@ async def _record_relevance(store: GraphStore, seed: str, relevance: SeedRelevan
 
     A page dropped while its abstract was never fetched (past the abstract budget, or during a
     Wikipedia outage) was scored on its title alone, which the threshold was not tuned for. It is
-    left out of this response but not marked, so the next dig re-scores it with its abstract."""
-    kept = [u for u, k in relevance.decided.items() if k]
+    left out of this response but not marked, so the next dig re-scores it with its abstract.
+    The seed is never marked off-topic for itself."""
+    kept = [u for u, k in relevance.decided.items() if k and u != seed]
     dropped = [
         u for u, k in relevance.decided.items()
-        if not k and (u.startswith("Category:") or store.is_abstract_hydrated(u))
+        if not k and u != seed and (u.startswith("Category:") or store.is_abstract_hydrated(u))
     ]
     async with store.write_lock():
         store.mark_relevance(seed, kept, dropped)
-    unmarked = relevance.dropped - len(dropped)
+    unmarked = sum(not k and u != seed for u, k in relevance.decided.items()) - len(dropped)
     if unmarked:
         logger.info("dig relevance: seed=%s %d pages dropped on title alone, not marked", seed, unmarked)
 
@@ -219,7 +252,7 @@ async def run_dig(
         await _enumerate_descendants(
             hydration, store, seed_category, 0, max_depth,
             return_categories, return_pages, budget, seed_category, collected, seed_relevance,
-            abstracts,
+            abstracts, {},
         )
         logger.info(
             "dig relevance: seed=%s kept=%d dropped=%d",

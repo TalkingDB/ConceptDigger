@@ -13,7 +13,9 @@ by depth, and by top-level branch (the root's direct subcategory a node was reac
 through), so you can see where the dig drifts off-topic.
 
 Verdicts are cached in reports/.cache/, so re-running on the same data does not call
-the API again for nodes already judged. The judge is an OpenAI model: put OPENAI_API_KEY
+the API again for nodes already judged. A verdict judged on a node's title alone (e.g. from
+/dig output) is judged again once the node comes with its abstract (e.g. from graph-data).
+The judge is an OpenAI model: put OPENAI_API_KEY
 in the repo's .env (loaded automatically) or the environment, never on the command line,
 and `pip install -r requirements-evals.txt`.
 Pick the model with --model or OPENAI_MODEL.
@@ -232,6 +234,13 @@ def make_openai_judge(model: str, reasoning_effort: Optional[str] = None) -> Jud
     return judge
 
 
+def _cached_verdict_usable(entry: dict, node: Node) -> bool:
+    """A verdict judged on the title alone (e.g. from /dig output) is not reused once the node
+    comes with an abstract (e.g. from graph-data): the judge would see more now. Entries cached
+    before `with_abstract` was recorded count as title-only."""
+    return not node.abstract or bool(entry.get("with_abstract"))
+
+
 def judge_all(
     topic: str,
     nodes: List[Node],
@@ -241,8 +250,12 @@ def judge_all(
     workers: int,
     on_progress: Callable[[int, int], None] = lambda done, total: None,
 ) -> Dict[str, Verdict]:
-    """Judge every node not already in `cache`; returns verdicts for all nodes it could judge."""
-    results = {nid: Verdict(**v) for nid, v in cache.items()}
+    """Judge every node without a usable verdict in `cache`; returns verdicts for all nodes it
+    could judge. `cache` is updated in place and keeps entries for nodes not in `nodes`."""
+    results = {
+        n.id: Verdict(cache[n.id]["verdict"], cache[n.id]["reason"])
+        for n in nodes if n.id in cache and _cached_verdict_usable(cache[n.id], n)
+    }
     pending = [n for n in nodes if n.id not in results]
     batches = [pending[i : i + batch_size] for i in range(0, len(pending), batch_size)]
 
@@ -256,9 +269,13 @@ def judge_all(
             except Exception as exc:  # one bad batch should not lose the rest
                 print(f"  batch starting at {batch[0].id} failed: {exc}", file=sys.stderr)
                 continue
+            with_abstract = {n.id: bool(n.abstract) for n in batch}
             for nid, verdict in verdicts.items():
                 results[nid] = verdict
-                cache[nid] = {"verdict": verdict.verdict, "reason": verdict.reason}
+                cache[nid] = {
+                    "verdict": verdict.verdict, "reason": verdict.reason,
+                    "with_abstract": with_abstract.get(nid, False),
+                }
             done += 1
             on_progress(done, len(batches))
     return results
@@ -419,8 +436,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     cache_dir = args.reports_dir / ".cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
     cache_path = cache_dir / f"{_slug(root)}__{_slug(topic)}__{_slug(args.model)}.json"
+    # Every entry is kept on save, not only this run's nodes: a --limit smoke test or a smaller
+    # graph must not wipe verdicts an earlier, fuller run paid for.
     cache = json.loads(cache_path.read_text(encoding="utf-8")) if cache_path.exists() else {}
-    cache = {k: v for k, v in cache.items() if k in {n.id for n in nodes}}
 
     try:
         verdicts = judge_all(

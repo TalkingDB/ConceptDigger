@@ -39,7 +39,7 @@ Two terms used throughout: **[DBpedia](https://www.dbpedia.org/about/)** is a ma
    below the seed's direct children is scored for relevance to the seed by a
    local sentence-transformer; off-topic nodes are dropped and off-topic
    categories are not descended into (see [Relevance filter](#relevance-filter)).
-5. **Hydrate synonyms** - for every collected node, four SPARQL calls fetch
+5. **Hydrate synonyms** - for every collected node, three SPARQL calls fetch
    labels (`rdfs:label`), alternate names (`dbo:alias`, `dbp:name`,
    `dbp:alternateName`, `foaf:name`) and redirects, cleaned as described in
    [Concepts](concepts.md#surface-texts-every-name-for-a-thing).

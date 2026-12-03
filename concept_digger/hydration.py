@@ -38,10 +38,17 @@ SOURCE_REDIRECT = "redirect"
 # their titles are mostly generic words ("gum", "montreal", "al") shared by many entities.
 # Infobox alt names often hold several names in one string, or a botanical name with its
 # author and rank ("cinnamomum burmanni var. chinense", "typha gracilis (rchb.)").
-_ALT_NAME_SPLIT = re.compile(r"\s*(?:[\n*;/]|,\s)\s*")
+_ALT_NAME_SPLIT = re.compile(r"\s*[\n*;/]\s*")
+_COMMA_SPLIT = re.compile(r"\s*,\s+")  # a comma before a space: "1,2-propanediol" stays whole
 _TAXON_RANK = re.compile(r"\s+(?:var|subvar|subsp|ssp|f|nom|sensu)\.\s.*$")
 _TRAILING_PARENS = re.compile(r"\s+\([^()]*\)$")
 _TRAILING_ABBREVIATIONS = re.compile(r"(?:\s+\S+\.)+$")
+# A salt of several cations names them in a comma list before the shared anion
+# ("sodium, potassium tartrate"): one name, not "sodium" plus "potassium tartrate".
+_CATIONS = frozenset({
+    "aluminium", "aluminum", "ammonium", "calcium", "copper", "iron", "lithium", "magnesium",
+    "manganese", "potassium", "sodium", "zinc",
+})
 # Redirects that are not other names for the page: catalogue codes, sub-topics, and titles whose
 # qualifier names a different thing ("madras (beverage)" -> Cape Codder).
 _JUNK_REDIRECT = re.compile(
@@ -49,13 +56,33 @@ _JUNK_REDIRECT = re.compile(
 )
 
 
+def _split_names(raw: str) -> Iterable[str]:
+    for piece in _ALT_NAME_SPLIT.split(raw):
+        parts = _COMMA_SPLIT.split(piece)
+        last = parts[-1].split()
+        if len(parts) > 1 and len(last) > 1 and all(p in _CATIONS for p in parts[:-1] + last[:1]):
+            yield piece  # a salt of several cations
+        else:
+            yield from parts
+
+
+def _strip_trailing_abbreviations(name: str) -> str:
+    """Strip a botanical author ("sorghum saccharatum pers.") but not the end of a name that
+    is a single word without it ("vitamin a.", "inc."): only its final period goes."""
+    match = _TRAILING_ABBREVIATIONS.search(name)
+    if not match:
+        return name
+    rest = name[:match.start()]
+    return rest if len(rest.split()) >= 2 else name.rstrip(".")
+
+
 def clean_alt_names(names: Iterable[str]) -> List[str]:
     """Split multi-name strings and strip botanical authors and ranks."""
     cleaned = []
     for raw in names:
-        for name in _ALT_NAME_SPLIT.split(raw.lower()):
+        for name in _split_names(raw.lower()):
             name = _TAXON_RANK.sub("", " ".join(name.split()))
-            name = _TRAILING_ABBREVIATIONS.sub("", _TRAILING_PARENS.sub("", name)).strip()
+            name = _strip_trailing_abbreviations(_TRAILING_PARENS.sub("", name)).strip()
             if name:
                 cleaned.append(name)
     return cleaned
@@ -63,8 +90,8 @@ def clean_alt_names(names: Iterable[str]) -> List[str]:
 
 def keep_redirect(page: str, text: str) -> bool:
     """False for a redirect that is not another name for `page` (see _JUNK_REDIRECT). Redirects
-    into a "List of ..." page are dropped: every listed item points there."""
-    return not page.startswith("List_of") and not _JUNK_REDIRECT.search(text)
+    into a "List of ..." / "Lists of ..." page are dropped: every listed item points there."""
+    return not page.startswith(("List_of", "Lists_of")) and not _JUNK_REDIRECT.search(text)
 
 # Saving the whole graph cache is the slow part of a large abstract backfill,
 # so it is saved every this many Wikipedia batches instead of after each one.

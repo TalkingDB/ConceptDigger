@@ -102,4 +102,6 @@ python -m Eval.relevance_eval data/dig_eval.json
 | `--reports-dir` | where reports go (default `reports/`) |
 
 Verdicts are cached in `reports/.cache/` per root, topic and model, so re-running on the same data
-only calls the API for nodes that haven't been judged yet.
+only calls the API for nodes that haven't been judged yet. A verdict from a title-only input (a
+`/dig` response) is judged again when the node later comes with its abstract (a `/graph/data`
+export), and a `--limit` run never removes earlier verdicts from the cache.

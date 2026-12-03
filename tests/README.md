@@ -55,10 +55,10 @@ debug_data/
 fails with a clear message if an input has no expected file (or vice versa).
 
 `kind: category` digs a Wikipedia category (`POST /dig`). Keep those small
-(`max_depth` 0): every collected node costs 4 live SPARQL queries.
+(`max_depth` 0): every collected node costs 3 live SPARQL queries.
 `kind: article` sends one Wikipedia article URL (`POST /hydrate-synonyms`) and
-checks that article's label, alternate names, redirects and disambiguation
-text. An article case is 4 live queries.
+checks that article's label, alternate names and redirects. An article case is
+3 live queries.
 
 ### What "expected output" contains
 

@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional, Set
 from uuid import uuid4
 
 from .config import settings
-from .dig import build_documents
+from .dig import build_documents, candidate_children, should_expand
 from .graph_store import GraphStore
 from .relevance import RelevanceFilter, default_filter
 
@@ -100,9 +100,12 @@ async def collect_from_cache(
     off-topic for one seed may belong to another), so this re-applies the filter for `seed`."""
     seed_relevance = (relevance or default_filter()).for_seed(seed)
     matched: Set[str] = set()
+    expanded: Dict[str, int] = {}
 
     async def walk(node: str, depth: int) -> None:
-        children = store.children(node)
+        if not should_expand(expanded, node, depth):
+            return
+        children = candidate_children(store.children(node), seed, depth, return_pages)
         if not children:
             return
         kept = await seed_relevance.keep({c: store.abstract(c) for c in children})
