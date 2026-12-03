@@ -18,10 +18,21 @@ from concept_digger.hydration import clean_alt_names, keep_redirect
     ("iron(II) sulfate", ["iron(ii) sulfate"]),
     ("St. John's wort", ["st. john's wort"]),
     ("Mercury", ["mercury"]),
-    # an author is stripped from a binomial, but a short name keeps its last word
+    # authors and company suffixes are stripped, also after a single word; a single letter after
+    # a single word is part of the name, except Linnaeus ("l.")
     ("Mentha spicata L.", ["mentha spicata"]),
+    ("granadilla mill.", ["granadilla"]),
+    ("astrophea rchb.", ["astrophea"]),
+    ("givaudan s.a.", ["givaudan"]),
+    ("ingredion inc.", ["ingredion"]),
+    ("Capsicum L.", ["capsicum"]),
     ("Vitamin A.", ["vitamin a"]),
     ("Vitamin B12", ["vitamin b12"]),
+    ("c. a. var. longipes", ["c."]),
+    # a trailing comma is a separator, not part of the name
+    ("mangosteen,", ["mangosteen"]),
+    ("eleocharis plantaginea,\neleocharis tuberosa", ["eleocharis plantaginea", "eleocharis tuberosa"]),
+    (",", []),
     # a salt of several cations is one name; a list of single names is still split
     ("Sodium, potassium tartrate", ["sodium, potassium tartrate"]),
     ("calcium, magnesium carbonate; dolomite", ["calcium, magnesium carbonate", "dolomite"]),
@@ -39,7 +50,7 @@ def test_alt_names_are_split_and_stripped(raw, expected):
     ("Chardonnay", "moulin (grape)"),
     ("Cape_Codder_(cocktail)", "madras (beverage)"),
     ("List_of_mango_cultivars", "anwar ratul"),
-    ("Lists_of_cheeses", "goat cheese list"),
+    ("Lists_of_poultry_breeds", "poultry breed"),
 ])
 def test_junk_redirects_are_dropped(page, redirect):
     assert not keep_redirect(page, redirect)

@@ -39,7 +39,8 @@ SOURCE_REDIRECT = "redirect"
 # Infobox alt names often hold several names in one string, or a botanical name with its
 # author and rank ("cinnamomum burmanni var. chinense", "typha gracilis (rchb.)").
 _ALT_NAME_SPLIT = re.compile(r"\s*[\n*;/]\s*")
-_COMMA_SPLIT = re.compile(r"\s*,\s+")  # a comma before a space: "1,2-propanediol" stays whole
+# A comma before a space or at the end ("plantaginea,\n"): "1,2-propanediol" stays whole.
+_COMMA_SPLIT = re.compile(r"\s*,(?:\s+|$)")
 _TAXON_RANK = re.compile(r"\s+(?:var|subvar|subsp|ssp|f|nom|sensu)\.\s.*$")
 _TRAILING_PARENS = re.compile(r"\s+\([^()]*\)$")
 _TRAILING_ABBREVIATIONS = re.compile(r"(?:\s+\S+\.)+$")
@@ -58,22 +59,27 @@ _JUNK_REDIRECT = re.compile(
 
 def _split_names(raw: str) -> Iterable[str]:
     for piece in _ALT_NAME_SPLIT.split(raw):
-        parts = _COMMA_SPLIT.split(piece)
-        last = parts[-1].split()
+        parts = [p for p in _COMMA_SPLIT.split(piece) if p]
+        last = parts[-1].split() if parts else []
         if len(parts) > 1 and len(last) > 1 and all(p in _CATIONS for p in parts[:-1] + last[:1]):
-            yield piece  # a salt of several cations
+            yield ", ".join(parts)  # a salt of several cations
         else:
             yield from parts
 
 
 def _strip_trailing_abbreviations(name: str) -> str:
-    """Strip a botanical author ("sorghum saccharatum pers.") but not the end of a name that
-    is a single word without it ("vitamin a.", "inc."): only its final period goes."""
+    """Strip trailing author, company and rank abbreviations ("granadilla mill.",
+    "sorghum saccharatum pers.", "givaudan s.a."). A single letter after a single word is part of
+    the name ("vitamin a."): only its period goes. "l." is the exception (Linnaeus, as in
+    "capsicum l.")."""
     match = _TRAILING_ABBREVIATIONS.search(name)
     if not match:
         return name
-    rest = name[:match.start()]
-    return rest if len(rest.split()) >= 2 else name.rstrip(".")
+    rest, tail = name[:match.start()], match.group().strip()
+    single_word = len(rest.split()) == 1 and not rest.endswith(".")  # "c. a." is genus + species
+    if single_word and len(tail) == 2 and tail[0].isalpha() and tail != "l.":
+        return name[:-1]
+    return rest
 
 
 def clean_alt_names(names: Iterable[str]) -> List[str]:
