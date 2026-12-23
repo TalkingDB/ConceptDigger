@@ -92,6 +92,7 @@ Base path: `/api/v1`. Interactive docs: `http://localhost:5007/docs`.
 | `return_categories` | bool | `true` | Include sub-categories in the output |
 | `return_pages` | bool | `true` | Include member articles in the output |
 | `export` | bool | `false` | If true, also write JSON files under `data/exports/` |
+| `wikidata` | bool | `false` | If true, say what each page is, from [Wikidata](https://www.wikidata.org/wiki/Wikidata:Introduction). See below |
 
 `max_depth`, `return_categories` and `return_pages` apply to every category in
 the request.
@@ -133,6 +134,19 @@ The array is not ordered. A node reachable from several seeds appears once per
 seed. Nodes without any synonym are left out. The same documents are written to
 `data/exports/<Seed>_<timestamp>_<id>.json`, one file per seed; `POST /api/v1/export`
 writes that file from the cache alone.
+
+With `"wikidata": true` each document also carries:
+
+| Field | Meaning |
+|---|---|
+| `wikidata_id`, `description` | The page's Wikidata id and its short description on Wikipedia |
+| `is_a[]` | What Wikidata says the page is (`instance_of` or `subclass_of`), each with a `source_url`. `null` means not read, for a category or when Wikidata is down. Empty means Wikidata says nothing |
+| `kind_of_seed[]` | The chain of facts from the page to the seed's subject, or `null` |
+| `parents[]` | The categories the page was filed under. This never means "is a" |
+
+Single named things (a person, a company, a law, a film) are then not in `data`. The response lists
+them in `left_out`, each with its `kind`. A kind that makes up a quarter or more of the seed's own
+pages stays, so `Category:Volcanoes_of_Iceland` keeps its volcanoes.
 
 Status codes:
 

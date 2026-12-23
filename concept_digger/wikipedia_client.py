@@ -198,3 +198,12 @@ wikipedia_client = WikipediaClient(
     min_interval=settings.wikipedia_min_interval_seconds,
     max_retries=settings.wikipedia_max_retries,
 )
+
+# Wikidata runs the same kind of API, so it takes the same client, name and pace.
+wikidata_client = WikipediaClient(
+    "https://www.wikidata.org/w/api.php",
+    settings.wikipedia_user_agent,
+    settings.wikipedia_timeout_seconds,
+    min_interval=settings.wikipedia_min_interval_seconds,
+    max_retries=settings.wikipedia_max_retries,
+)

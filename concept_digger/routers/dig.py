@@ -91,6 +91,15 @@ class DigRequest(BaseModel):
         description="If true, also write JSON files under data/exports/. Default false.",
     )
 
+    wikidata: bool = Field(
+        False,
+        description=(
+            "If true, say what each page is (id, is_a and the chain to the seed's subject, from Wikidata, "
+            "and the categories it was found in) and list named things such as people, companies and "
+            "films apart in `left_out`. Default false."
+        ),
+    )
+
     model_config = {
         "json_schema_extra": {
             "example": {
@@ -131,6 +140,7 @@ class ExportRequest(BaseModel):
 @router.post(
     "/dig", 
     response_model=DigResponse,
+    response_model_exclude_unset=True,  # without `wikidata`, none of its fields appear
     responses={
         502: {
             "model": DigResponse,
@@ -154,7 +164,10 @@ async def dig(body: DigRequest, request: Request, response: Response) -> DigResp
         for category in body.categories
     ]
 
-    result = await run_dig(hydration, store, items, budget, fixed=True)
+    result = await run_dig(
+        hydration, store, items, budget, fixed=True,
+        wikidata=request.app.state.wikidata if body.wikidata else None,
+    )
    
     # validate the result returned by run_dig against the API schema.
     dig_response = DigResponse.model_validate(result)
@@ -162,13 +175,13 @@ async def dig(body: DigRequest, request: Request, response: Response) -> DigResp
     if dig_response.status == "failed":
         return JSONResponse(
             status_code=502,
-            content=dig_response.model_dump(mode="json"),
+            content=dig_response.model_dump(mode="json", exclude_unset=True),
         )
 
     if body.export:
         try:
             export_records = [
-                record.model_dump(mode="json")
+                record.model_dump(mode="json", exclude_unset=True)
                 for record in dig_response.data
             ]
             await asyncio.to_thread(
@@ -179,7 +192,7 @@ async def dig(body: DigRequest, request: Request, response: Response) -> DigResp
             )
         except OSError as exc:
             logger.exception("Failed to write /dig export files")
-            content = dig_response.model_dump(mode="json")
+            content = dig_response.model_dump(mode="json", exclude_unset=True)
             content["detail"] = f"Could not write the export files: {exc}"
             return JSONResponse(status_code=500, content=content)
 
