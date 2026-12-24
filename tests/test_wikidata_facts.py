@@ -260,3 +260,10 @@ async def test_a_failed_lookup_with_everything_left_out_is_incomplete_not_failed
             store, http_client, StubApi(wikipedia), StubApi(wikidata)))
     assert answer.data == [] and len(answer.left_out) == 5
     assert answer.status == "incomplete"
+
+
+async def test_facts_about_wikipedia_itself_are_not_given(tmp_path, monkeypatch):
+    # "List of loan types" is a "Wikimedia list article": true of the page, nothing about loans.
+    monkeypatch.setitem(FACTS, "Q2", ("types of loan", ["Q13406463"], []))
+    data = {d["entity"]: d for d in (await dig(tmp_path, wikidata=True))["data"]}
+    assert data["Payday_loan"]["is_a"] == []

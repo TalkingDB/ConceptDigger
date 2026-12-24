@@ -40,9 +40,13 @@ NAMED_THINGS = {
     "Q14897293": "fictional thing",
     "Q6999": "star",
 }
-# Lists and disambiguation pages are about Wikipedia. "Wikimedia list article" leads to
+# These say what a page is for Wikipedia, not what it is about: "Wikimedia list article" leads to
 # "publication", but a list of screw types is still about screws.
-WIKIPEDIA_PAGES = {"Q13406463", "Q4167410"}
+WIKIPEDIA_PAGES = {
+    "Q13406463", "Q4167410", "Q15623926",   # list, disambiguation page, set index
+    "Q17362920", "Q21484471", "Q20088085",  # duplicated page, several topics, dictionary page
+    "Q91615393",                            # item that needs to be split
+}
 RELATIONS = (("instance_of", "P31"), ("subclass_of", "P279"))
 # ValueError: an error page in HTML that arrives as a normal answer.
 OUTAGE = (WikipediaTransientError, httpx.HTTPError, ValueError)
@@ -172,7 +176,8 @@ class WikidataFacts:
             return None
         entity = self.items[item]
         return [self._fact(item, relation, prop, target)
-                for relation, prop in RELATIONS for target in entity.get(relation, [])]
+                for relation, prop in RELATIONS for target in entity.get(relation, [])
+                if target not in WIKIPEDIA_PAGES]
 
     def named_thing(self, item: Optional[str]) -> Optional[str]:
         """"person", "organisation", ... for one named thing. None for a concept, and for a page
