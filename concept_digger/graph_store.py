@@ -67,7 +67,7 @@ class GraphStore:
         with open(self.cache_file_path, "r", encoding="utf-8") as f:
             data = json.load(f)
         for uri, attrs in data.get("nodes", {}).items():
-            # graphs saved before the change hold [text, source] pairs
+            # older graph files hold [text, source] pairs
             attrs["synonyms"] = [s if isinstance(s, dict) else synonym_record(*s) for s in attrs.get("synonyms", [])]
             attrs.setdefault("entity_url", wikipedia_entity_url(uri))
             self.graph.add_node(uri, **attrs)
