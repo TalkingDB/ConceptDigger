@@ -151,8 +151,8 @@ class WikidataFacts:
 
     # ------------------------------------------------------------------ answering
     def _up(self, item: Optional[str], first: Iterable[str]) -> Dict[str, List[dict]]:
-        """{class: the shortest chain of facts to it}. The first step uses the relations in
-        `first`, the rest "subclass of" only."""
+        """{class: the shortest chain of facts to it}, the nearest class first. The first step uses the
+        relations in `first`, the rest "subclass of" only."""
         chains: Dict[str, List[dict]] = {item: []} if item else {}
         front = list(chains)
         for step in range(MAX_STEPS):
@@ -252,7 +252,7 @@ class SeedFacts:
         chains = self.facts._up(item, ("instance_of", "subclass_of")) if item in self.facts.complete else {}
         return {"wikidata_id": item, "description": node.get("description"),
                 "is_a": self.facts.is_a(item) if item else [] if "wikidata_id" in node else None,
-                "kind_of_seed": min((chains[s] for s in self.subjects & set(chains)), key=len, default=None)}
+                "kind_of_seed": next((chain for q, chain in chains.items() if q in self.subjects), None)}
 
 
 def _targets(entity: dict, prop: str) -> List[str]:
