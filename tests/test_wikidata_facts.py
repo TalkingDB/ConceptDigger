@@ -347,6 +347,16 @@ async def test_facts_about_wikipedia_itself_are_not_given(tmp_path, monkeypatch)
     assert data["Payday_loan"]["is_a"] == []
 
 
+async def test_a_name_kept_for_all_languages_is_read(tmp_path):
+    def data(params):   # Wikidata keeps some names, mostly of people and things sold, only under "mul"
+        answer = wikidata(params)
+        for entity in answer["entities"].values():
+            entity["labels"] = {"mul": entity["labels"]["en"]} if entity["labels"] and "mul" in params["languages"].split("|") else {}
+        return answer
+    [payday] = [d for d in (await dig(tmp_path, data=data, wikidata=True))["data"] if d["entity"] == "Payday_loan"]
+    assert [f["label"] for f in payday["is_a"]] == ["short term loan"]
+
+
 async def test_a_list_page_stays(tmp_path, monkeypatch):
     # On Wikidata a list article is, further up, a publication.
     monkeypatch.setitem(FACTS, "Q13406463", ("Wikimedia list article", [], ["Q732577"]))
