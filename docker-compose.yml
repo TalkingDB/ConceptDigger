@@ -1,6 +1,7 @@
 services:
   conceptdigger:
     build: .
+    restart: unless-stopped
     ports:
       - "5007:5007"
     volumes:
@@ -33,6 +34,7 @@ services:
 
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.17.0
+    restart: unless-stopped
     ports:
       - "9200:9200"
     environment:
