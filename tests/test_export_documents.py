@@ -4,6 +4,7 @@ Offline checks of the /dig and /export document shape: one document per
 """
 import json
 
+from concept_digger.dig import build_documents
 from concept_digger.export import collect_from_cache, write_exports
 from concept_digger.graph_store import GraphStore
 from concept_digger.graph_data import build_graph_data
@@ -64,3 +65,10 @@ def test_graph_nodes_include_wikipedia_entity_url(tmp_path):
     assert by_id["Category:Spices"]["entity_url"] == wikipedia_entity_url("Category:Spices")
     assert by_id[SEED]["entity_url"] == wikipedia_entity_url("Category:Food_ingredients")
     assert by_id["Ben_oil"]["synonyms"][0] == {"text": "ben oil", "how_this_record": "rdfs:label"}
+
+
+def test_a_graph_saved_with_pairs_can_still_be_read(tmp_path):
+    saved = tmp_path / "graph_cache.json"
+    saved.write_text(json.dumps({"nodes": {"Ben_oil": {"synonyms": [["ben oil", "rdfs:label"]]}}, "edges": []}))
+    [document] = build_documents(GraphStore(str(saved)), [("Ben_oil", SEED)])
+    assert document["surface_text"] == [{"text": "ben oil", "how_this_record": "rdfs:label"}]
