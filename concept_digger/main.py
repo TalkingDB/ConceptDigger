@@ -26,7 +26,7 @@ from .config import settings
 from .export import list_export_files
 from .graph_store import GraphStore
 from .hydration import HydrationService
-from .routers import dig, health, hydrate, graph, graph_data, synonyms
+from .routers import describe, dig, health, hydrate, graph, graph_data, synonyms
 from .routers.synonyms import patch_openapi_file_enum
 from .sparql_client import SparqlTransientError, sparql_client
 from .wikidata_facts import WikidataFacts
@@ -59,6 +59,7 @@ app = FastAPI(
 )
 
 app.include_router(dig.router)
+app.include_router(describe.router)
 app.include_router(hydrate.router)
 app.include_router(health.router)
 app.include_router(graph.router)
