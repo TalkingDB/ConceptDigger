@@ -5,13 +5,13 @@ bank and a court case. Wikidata says what each page is, in two statements anyone
 check: "instance of" (P31) and "subclass of" (P279). With `wikidata` in the request, a dig
 - gives every page `wikidata_id`, `description` and `is_a`: typed facts, each with its source;
 - gives a page `kind_of_seed` when those facts lead to the seed's subject
-  (Cheddar -> cheese -> dairy product), which is the "is a" tree a knowledge graph needs;
+  (bridge loan -> mortgage loan -> credit -> loan), the "is a" tree a knowledge graph needs;
 - lists named things (a person, a company, a film, one bombing) apart, in `left_out`, each with
   its kind as the reason. Nothing disappears in silence.
 
 A page stays when Wikidata does not say it is one named thing, when it is also a kind of
-something (Grey Poupon is a brand and a mustard), or when the seed's own pages are mostly that
-kind (Category:Volcanoes_of_Iceland is a list of places).
+something (Grey Poupon is a brand and a mustard), or when a quarter or more of the seed's own
+pages are of that kind (Category:Volcanoes_of_Iceland is a list of places).
 """
 import logging
 from collections import Counter
@@ -38,7 +38,7 @@ NAMED_THINGS = {
     "Q1656682": "event", "Q1174599": "event",  # the second is "attack"
     "Q820655": "law", "Q2334719": "legal case",
     "Q14897293": "fictional thing",
-    "Q6999": "star",
+    "Q6999": "astronomical object",
 }
 # These say what a page is for Wikipedia, not what it is about: "Wikimedia list article" leads to
 # "publication", but a list of screw types is still about screws.
@@ -62,8 +62,8 @@ class WikidataFacts:
         # In memory only, so a restart reads the classes again; keep them with the
         # graph cache if that shows up in the call counts.
         self.items: Dict[str, dict] = {}   # Wikidata id -> {"label", "instance_of", "subclass_of", "main_topic"}
-        # Items whose classes were read all the way up. Only these are judged: "Loan Shark is a Q30"
-        # means nothing before Q30 is known to be a film.
+        # Items whose classes were read all the way up. Only these are judged: "Loan Shark is a
+        # Q11424" means nothing before Q11424 is known to be a film.
         self.complete: Set[str] = set()
 
     # ------------------------------------------------------------------ reading
@@ -98,16 +98,17 @@ class WikidataFacts:
         return found
 
     async def _read_items(self, ids: Iterable[str]) -> None:
-        todo = sorted(set(ids) - set(self.items))
-        for start in range(0, len(todo), IDS_PER_REQUEST):
-            batch = todo[start:start + IDS_PER_REQUEST]
+        while todo := sorted(set(ids) - set(self.items)):
+            batch = todo[:IDS_PER_REQUEST]
             payload = await self.wikidata._get(self.http_client, {
                 "action": "wbgetentities", "format": "json", "formatversion": "2",
                 "ids": "|".join(batch), "props": "claims|labels", "languages": "en"})
-            if "entities" not in payload:
+            # Wikidata drops the last items of an answer over 12 MB, with only a warning (50 countries
+            # are enough). What is missing is asked for again; a deleted item is not missing.
+            arrived = {q: entity for q, entity in (payload.get("entities") or {}).items() if q in batch}
+            if not arrived:
                 raise WikipediaTransientError(f"an answer without items: {str(payload)[:200]}")
-            for asked in batch:
-                entity = payload["entities"].get(asked) or {}
+            for asked, entity in arrived.items():
                 self.items[asked] = {
                     "label": ((entity.get("labels") or {}).get("en") or {}).get("value"),
                     **{relation: _targets(entity, prop) for relation, prop in RELATIONS},
@@ -128,7 +129,8 @@ class WikidataFacts:
         nodes = self.store.graph.nodes
         pending = [n for n in dict.fromkeys(names)
                    if not n.startswith("Category:") and is_valid_title(n) and self.store.has_node(n)
-                   # None: read, and there is no item. An id from the cache file: its item is not in memory yet.
+                   # None: read, and there is no item, or the page is a redirect. An id from the cache
+                   # file: its item is not in memory yet.
                    and nodes[n].get("wikidata_id", "unread") not in self.complete
                    and nodes[n].get("wikidata_id", "unread") is not None]
         if not pending:
@@ -167,11 +169,12 @@ class WikidataFacts:
         return chains
 
     def _fact(self, item: str, relation: str, prop: str, target: str) -> dict:
-        return {"relation": relation, "id": target, "label": (self.items.get(target) or {}).get("label"),
+        return {"item_id": item, "relation": relation, "id": target,
+                "label": (self.items.get(target) or {}).get("label"),
                 "source_url": f"https://www.wikidata.org/wiki/{item}#{prop}"}
 
     def is_a(self, item: str) -> Optional[List[dict]]:
-        """None when the item was not read (all the way up), empty when Wikidata says nothing."""
+        """None when the item was not read (all the way up), empty when there is no usable fact."""
         if item not in self.complete:
             return None
         entity = self.items[item]
@@ -179,25 +182,27 @@ class WikidataFacts:
                 for relation, prop in RELATIONS for target in entity.get(relation, [])
                 if target not in WIKIPEDIA_PAGES]
 
-    def named_thing(self, item: Optional[str]) -> Optional[str]:
-        """"person", "organisation", ... for one named thing. None for a concept, and for a page
-        Wikidata does not place."""
+    def kinds(self, item: Optional[str]) -> List[str]:
+        """"person", "organisation", ... for one named thing, the nearest first: a country is a place
+        and an organisation. Empty for a concept, and for a page Wikidata does not place."""
         if item not in self.complete:
-            return None
+            return []
         entity = self.items[item]
         if entity["subclass_of"] or WIKIPEDIA_PAGES & set(entity["instance_of"]):
-            return None
-        named = [(len(chain), NAMED_THINGS[q])
-                 for q, chain in self._up(item, ("instance_of",)).items() if q in NAMED_THINGS]
-        return min(named)[1] if named else None
+            return []
+        named = sorted((len(chain), NAMED_THINGS[q])
+                       for q, chain in self._up(item, ("instance_of",)).items() if q in NAMED_THINGS)
+        return list(dict.fromkeys(kind for _, kind in named))
 
     async def for_seed(self, seed: str, own_pages: List[str]) -> "SeedFacts":
         if not await self.hydrate(own_pages):
             return SeedFacts(self, None, set(), down=True)
-        stay = None   # no pages of its own (only subcategories): nothing says what the seed is about
-        if own_pages:
-            kinds = Counter(self.named_thing(self._id(p)) for p in own_pages)
-            stay = {k for k, n in kinds.items() if k and n >= SUBJECT_SHARE * len(own_pages)}
+        # With few pages of its own (Category:Volcanoes_of_Europe has two, and neither is a volcano)
+        # one page alone would decide what the seed is about, so that is not known.
+        stay = None
+        if SUBJECT_SHARE * len(own_pages) > 1:
+            kinds = Counter(kind for p in own_pages for kind in self.kinds(self._id(p)))
+            stay = {kind for kind, n in kinds.items() if n >= SUBJECT_SHARE * len(own_pages)}
         subjects: Set[str] = set()
         down = False
         try:
@@ -223,7 +228,7 @@ class SeedFacts:
 
     `stay`: the kinds of named thing the seed is about; None when that is not known, and then
     nothing is left out. `down`: an outage was met, so the rest of the dig keeps every page and
-    does not ask again. One outage costs one round of retries, not one per category."""
+    does not ask again. One outage costs one round of retries per seed, not one per category."""
 
     def __init__(self, facts: WikidataFacts, stay: Optional[Set[str]], subjects: Set[str], down: bool = False):
         self.facts, self.stay, self.subjects, self.down = facts, stay, subjects, down
@@ -234,13 +239,14 @@ class SeedFacts:
         """`children` without the named things, in the same order. Categories always stay."""
         self.down = self.down or not await self.facts.hydrate(children)
         if self.stay is not None and not self.down:
-            kinds = {c: self.facts.named_thing(self.facts._id(c)) for c in children}
-            self.left_out.update({c: k for c, k in kinds.items() if k and k not in self.stay})
+            kinds = {c: self.facts.kinds(self.facts._id(c)) for c in children}
+            self.left_out.update({c: k[0] for c, k in kinds.items() if k and not self.stay & set(k)})
         return [c for c in children if c not in self.left_out]
 
     def describe(self, page: str) -> dict:
         """The extra fields of one /dig entity. `is_a` is None when Wikidata was not read for it
-        (an outage, or a category) and empty when Wikidata says nothing or has no item."""
+        (an outage, or a category) and empty when there is no usable fact: Wikidata says nothing, the
+        page has no item or is a redirect, or the only facts are about Wikipedia itself."""
         node = self.facts.store.graph.nodes[page]
         item = node.get("wikidata_id")
         chains = self.facts._up(item, ("instance_of", "subclass_of")) if item in self.facts.complete else {}
@@ -250,10 +256,9 @@ class SeedFacts:
 
 
 def _targets(entity: dict, prop: str) -> List[str]:
-    """The items a property points to, without the statements Wikidata marks as deprecated."""
-    out = []
-    for statement in (entity.get("claims") or {}).get(prop, []):
-        value = ((statement.get("mainsnak") or {}).get("datavalue") or {}).get("value")
-        if statement.get("rank") != "deprecated" and isinstance(value, dict) and value.get("id"):
-            out.append(value["id"])
-    return out
+    """The items a property points to, by Wikidata's own ranks: only the preferred statements when
+    there are any (what is true today, not in 1813), and never a deprecated one."""
+    told = [s for s in (entity.get("claims") or {}).get(prop, []) if s.get("rank") != "deprecated"]
+    told = [s for s in told if s.get("rank") == "preferred"] or told
+    values = [((s.get("mainsnak") or {}).get("datavalue") or {}).get("value") for s in told]
+    return [value["id"] for value in values if isinstance(value, dict) and value.get("id")]

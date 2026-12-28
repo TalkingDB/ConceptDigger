@@ -107,7 +107,7 @@ class WikipediaClient:
             except _RETRYABLE_EXCEPTIONS as exc:
                 if attempt >= self.max_retries:
                     raise WikipediaTransientError(
-                        f"Wikipedia lookup failed after {attempt + 1} attempt(s): {exc}"
+                        f"{self.api_url} failed after {attempt + 1} attempt(s): {exc!r}"
                     ) from exc
                 attempt += 1
                 await self._backoff(attempt)
@@ -115,21 +115,24 @@ class WikipediaClient:
 
             if resp.status_code in _RETRYABLE_STATUSES:
                 if attempt >= self.max_retries:
-                    raise WikipediaTransientError(f"Wikipedia returned HTTP {resp.status_code}")
+                    raise WikipediaTransientError(f"{self.api_url} returned HTTP {resp.status_code}")
                 attempt += 1
                 await self._backoff(attempt, resp.headers.get("Retry-After"))
                 continue
 
-            resp.raise_for_status()
-            payload = resp.json()
-            error = payload.get("error")
+            try:
+                resp.raise_for_status()
+                payload = resp.json()
+                error = payload.get("error")
+            except (httpx.HTTPStatusError, ValueError, AttributeError) as exc:  # refused, or not a JSON object
+                raise WikipediaTransientError(f"{self.api_url} returned HTTP {resp.status_code}: {exc!r}") from exc
             if error:
                 # maxlag / ratelimited are the API's way of saying "slow down".
                 if error.get("code") in {"maxlag", "ratelimited"} and attempt < self.max_retries:
                     attempt += 1
                     await self._backoff(attempt, resp.headers.get("Retry-After"))
                     continue
-                raise WikipediaTransientError(f"Wikipedia API error: {error.get('code')}: {error.get('info')}")
+                raise WikipediaTransientError(f"{self.api_url} error: {error.get('code')}: {error.get('info')}")
             return payload
 
     async def fetch_abstracts(
@@ -199,7 +202,7 @@ wikipedia_client = WikipediaClient(
     max_retries=settings.wikipedia_max_retries,
 )
 
-# Wikidata runs the same kind of API, so it takes the same client, name and pace.
+# Wikidata runs the same kind of API, so it takes the same class and settings, with its own timer.
 wikidata_client = WikipediaClient(
     "https://www.wikidata.org/w/api.php",
     settings.wikipedia_user_agent,

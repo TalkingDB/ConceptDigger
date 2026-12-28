@@ -143,6 +143,17 @@ async def test_fetch_api_error_is_transient():
             await make_client().fetch_abstracts(http, ["A"])
 
 
+@pytest.mark.parametrize("answer", [
+    httpx.Response(403, text="set a user agent"), httpx.Response(500), httpx.Response(200, text="<html>busy</html>"),
+    httpx.Response(200, json=[]),
+])
+async def test_a_refused_or_unreadable_answer_is_transient(answer):
+    # Not an HTTPStatusError or a JSONDecodeError: nobody catches those, so a whole /dig answered 500.
+    with pytest.raises(WikipediaTransientError, match="wiki.test"):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda request: answer)) as client:
+            await make_client().fetch_abstracts(client, ["Maida_(flour)"])
+
+
 async def test_fetch_rejects_more_than_20_titles():
     async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(500))) as http:
         with pytest.raises(ValueError):

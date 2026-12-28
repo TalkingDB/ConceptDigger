@@ -14,6 +14,8 @@ Node attributes:
     abstract_fetched_at:  ISO date the abstract was fetched
     abstract_hydrated:    bool — have we asked Wikipedia for this abstract?
                            Category nodes are never hydrated.
+    wikidata_id, description:  str | None — read by a /dig with `wikidata`; absent
+                           until then, and None if the page has no Wikidata item
 
 Design notes:
 - The graph boots empty and is populated lazily. On startup we try to load a

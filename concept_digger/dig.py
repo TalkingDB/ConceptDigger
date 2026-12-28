@@ -37,7 +37,9 @@ class Parent(BaseModel):
 
 
 class IsA(BaseModel):
-    """One Wikidata statement: the item in `source_url` is a kind of, or one of, `id`."""
+    """One Wikidata statement: `item_id` is a kind of, or one of, `id`. In a chain, only the first
+    fact is about the page itself."""
+    item_id: str
     relation: Literal["instance_of", "subclass_of"]
     id: str
     label: str | None = None
@@ -52,17 +54,21 @@ class DigResultItem(BaseModel):
     # Only with `wikidata` in the request (wikidata_facts.py).
     wikidata_id: str | None = None
     description: str | None = None
-    is_a: List[IsA] | None = Field(default=None, description="What Wikidata says the page is.")
+    is_a: List[IsA] | None = Field(
+        default=None, description="What Wikidata says the page is. Null: not read. Empty: no usable fact.")
     kind_of_seed: List[IsA] | None = Field(
-        default=None, description="The chain of facts from the page to the seed's subject, if there is one.")
-    parents: List[Parent] | None = Field(default=None, description="The categories the page was found in.")
+        default=None, description="The chain of facts from the page to the seed's subject. Empty: the page is "
+                                  "the subject itself. Null: no chain, or not read.")
+    parents: List[Parent] | None = Field(
+        default=None, description="The categories of this dig the page is filed under. Never means \"is a\".")
 
 
 class LeftOut(BaseModel):
     entity_url: str
     entity: str
-    kind: str
+    kind: str = Field(description="The kind of named thing: person, organisation, creative work, ...")
     wikidata_id: str | None = None
+    is_a: List[IsA] | None = Field(default=None, description="The facts the kind comes from.")
     seed_category: str
 
 
@@ -248,13 +254,19 @@ async def run_dig(
     no_queries_failed = budget.failed == 0
     all_queries_failed = budget.used > 0 and budget.failed == budget.used and len(digged_data) == 0
     all_queries_failed = all_queries_failed and not any(seen.left_out for seen in facts.values())
+    not_read = ", ".join(seed for seed, seen in facts.items() if seen.down)
 
     if all_queries_failed:
         status = "failed"
         error = f"All {budget.failed} SPARQL requests failed. Unable to retrieve results."
-    elif not no_queries_failed:
+    elif not no_queries_failed or not_read:
         status = "incomplete"
-        error = f"{budget.failed} SPARQL requests failed. The returned results may be incomplete."
+        error = " ".join(filter(None, [
+            not no_queries_failed
+            and f"{budget.failed} SPARQL requests failed. The returned results may be incomplete.",
+            not_read and f"Wikipedia or Wikidata did not answer for {not_read}: named things may still be in "
+                         "`data`, and facts may be missing. Dig again later.",
+        ]))
     else:
         status = "complete"
         error = None
@@ -266,7 +278,7 @@ async def run_dig(
         error=error,
         **({"left_out": [
             LeftOut(entity_url=wikipedia_entity_url(uri), entity=uri, kind=kind, seed_category=seed,
-                    wikidata_id=store.graph.nodes[uri].get("wikidata_id"))
+                    wikidata_id=(item := store.graph.nodes[uri].get("wikidata_id")), is_a=seen.facts.is_a(item))
             for seed, seen in facts.items() for uri, kind in seen.left_out.items()
         ]} if wikidata is not None else {}),
     )

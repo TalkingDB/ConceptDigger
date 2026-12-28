@@ -11,7 +11,8 @@ Request body:
     "max_depth": 2,
     "return_categories": true,
     "return_pages": true,
-    "export": false
+    "export": false,
+    "wikidata": false
 }
 
 max_depth / return_categories / return_pages apply to every category in the
@@ -37,6 +38,8 @@ Response body:
 }
 
 `data` is one grouped document per entity, the shape loaded into Elasticsearch.
+With `wikidata`, each document also says what the page is, and `left_out` lists the named things
+that are not in `data`.
 When export is true, those documents are also written to
 data/exports/<Seed>_<timestamp>_<id>.json, one file per seed category.
 A disk error on that write returns 500. The body is the same wrapper, plus `detail`.
@@ -48,7 +51,7 @@ always included):
 
 Status values:
 - complete: All relevant SPARQL requests succeeded.
-- incomplete: Some SPARQL requests failed, but results are available.
+- incomplete: Some SPARQL requests failed, or Wikidata was asked for and not read, but results are available.
 - failed: All relevant attempted SPARQL requests failed.
 """
 import asyncio

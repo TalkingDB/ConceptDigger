@@ -7,12 +7,14 @@ import pytest
 from httpx import ASGITransport
 from starlette.datastructures import State
 
+from concept_digger import main
 from concept_digger.dig import run_dig
 from concept_digger.graph_store import GraphStore
 from concept_digger.hydration import HydrationService, SparqlBudget
 from concept_digger.main import app
-from concept_digger.wikidata_facts import WikidataFacts
+from concept_digger.wikidata_facts import WikidataFacts, _targets
 from concept_digger.wikipedia_client import WikipediaTransientError
+from tests.live_harness import dig_response
 
 LOANS = "Category:Loans"
 # page -> (Wikidata id, description). "Moscow_loan" redirects to a political party.
@@ -109,6 +111,8 @@ async def test_named_things_are_listed_apart_with_their_kind(tmp_path):
     body = await dig(tmp_path, wikidata=True)
     assert {d["entity"]: d["kind"] for d in body["left_out"]} == {
         "Loan_Shark_(film)": "creative work", "Rapid_Finance": "organisation"}
+    # The fact behind the kind, so that a person can check it.
+    assert [[f["label"] for f in d["is_a"]] for d in body["left_out"] if d["kind"] == "creative work"] == [["film"]]
     # A brand that is also a kind of mustard stays; so does a page Wikidata says nothing about,
     # and a redirect, whose item describes another page.
     assert {d["entity"] for d in body["data"]} == {
@@ -119,11 +123,12 @@ async def test_facts_carry_their_source_and_lead_to_the_seed(tmp_path):
     data = {d["entity"]: d for d in (await dig(tmp_path, wikidata=True))["data"]}
     payday = data["Payday_loan"]
     assert payday["wikidata_id"] == "Q2"
-    assert payday["is_a"] == [{"relation": "subclass_of", "id": "Q20", "label": "short term loan",
+    assert payday["is_a"] == [{"item_id": "Q2", "relation": "subclass_of", "id": "Q20", "label": "short term loan",
                                "source_url": "https://www.wikidata.org/wiki/Q2#P279"}]
-    assert [(f["label"], f["source_url"]) for f in payday["kind_of_seed"]] == [
-        ("short term loan", "https://www.wikidata.org/wiki/Q2#P279"),
-        ("loan", "https://www.wikidata.org/wiki/Q20#P279")]
+    # The second fact is about "short term loan", not about the page.
+    assert [(f["item_id"], f["label"], f["source_url"]) for f in payday["kind_of_seed"]] == [
+        ("Q2", "short term loan", "https://www.wikidata.org/wiki/Q2#P279"),
+        ("Q20", "loan", "https://www.wikidata.org/wiki/Q20#P279")]
     assert payday["parents"] == [{"entity": LOANS, "relation": "dct:subject",
                                   "source_url": "https://en.wikipedia.org/wiki/Payday_loan"}]
     assert data["Loan-to-value_ratio"]["kind_of_seed"] is None
@@ -137,6 +142,7 @@ async def test_an_outage_keeps_every_page_and_the_next_dig_asks_again(tmp_path, 
     body = await dig(tmp_path, wiki, data, store, wikidata=True)
     assert len(body["data"]) == 6 and body["left_out"] == []
     assert all(d["is_a"] is None for d in body["data"])   # "not read", never "nothing is known"
+    assert body["status"] == "incomplete" and LOANS in body["error"] and body["failed_requests"] == 0
     assert len((await dig(tmp_path, store=store, wikidata=True))["left_out"]) == 2
 
 
@@ -181,6 +187,77 @@ async def test_an_outage_is_met_once_per_dig(tmp_path):
     assert len(calls) == 1
 
 
+async def test_an_outage_at_the_subject_is_not_a_complete_answer(tmp_path):
+    # Every page has its facts, but the filter did not run and no page has `kind_of_seed`.
+    body = await dig(tmp_path, failing_at(wikipedia, 2), wikidata=True)
+    assert body["left_out"] == [] and body["status"] == "incomplete"
+
+
+def cut_short(params, always=False):
+    """Wikidata drops the last items of an answer over 12 MB, with only a warning."""
+    answer = wikidata(params)
+    if len(answer["entities"]) > 1 or always:
+        answer["entities"] = dict(list(answer["entities"].items())[:0 if always else 1])
+        answer["warnings"] = {"result": {"warnings": "This result was truncated"}}
+    return answer
+
+
+async def test_items_cut_from_a_large_answer_are_asked_for_again(tmp_path):
+    whole = await dig(tmp_path / "a", wikidata=True)
+    assert await dig(tmp_path / "b", data=cut_short, wikidata=True) == whole
+
+
+async def test_items_that_never_arrive_are_not_read_instead_of_nothing_known(tmp_path):
+    body = await dig(tmp_path, data=lambda params: cut_short(params, always=True), wikidata=True)
+    assert body["status"] == "incomplete" and all(d["is_a"] is None for d in body["data"])
+
+
+async def test_a_page_of_two_kinds_stays_when_the_seed_is_about_one_of_them(tmp_path, monkeypatch):
+    # The United Kingdom is a place in four steps and an organisation in five; France is both in five.
+    monkeypatch.setitem(FACTS, "Q70", ("country", [], ["Q43229", "Q71"]))
+    monkeypatch.setitem(FACTS, "Q71", ("territory", [], ["Q2221906"]))
+    monkeypatch.setitem(FACTS, "Q72", ("island country", [], ["Q2221906", "Q70"]))
+    store = GraphStore(str(tmp_path / "g.json"))
+    store.ensure_node(LOANS, "test")
+    for n, kind in enumerate(["Q70", "Q70", "Q70", "Q70", "Q70", "Q72"]):
+        monkeypatch.setitem(PAGES, f"Country_{n}", (f"Q80{n}", None))
+        monkeypatch.setitem(FACTS, f"Q80{n}", (f"country {n}", [kind], []))
+        store.ensure_node(f"Country_{n}", "test")
+        store.ensure_edge(LOANS, f"Country_{n}")
+        store.mark_synonyms_hydrated(f"Country_{n}")
+        store.set_abstract(f"Country_{n}", None, "2026-12-23")
+    store.mark_structure_hydrated(LOANS)
+    assert (await dig(tmp_path, store=store, wikidata=True))["left_out"] == []
+
+
+async def test_a_few_pages_do_not_decide_what_a_seed_is_about(tmp_path):
+    # Category:Volcanoes_of_Europe has two pages of its own, and neither is a volcano.
+    store = cached_loans(tmp_path)
+    store.ensure_node("Category:Money", "test")
+    store.ensure_edge("Category:Money", LOANS)
+    store.ensure_edge("Category:Money", "Payday_loan")
+    store.mark_structure_hydrated("Category:Money")
+    store.mark_synonyms_hydrated(LOANS)
+    body = await dig(tmp_path, store=store, wikidata=True, categories=["Category:Money"], max_depth=1)
+    assert body["left_out"] == [] and body["status"] == "complete"
+
+
+async def test_only_the_preferred_statements_count_when_wikidata_marks_some():
+    def statement(target, rank):
+        return {"rank": rank, "mainsnak": {"datavalue": {"value": {"id": target}}}}
+    # Liechtenstein: a state of a confederation that ended in 1813, and a sovereign state (preferred).
+    entity = {"claims": {"P31": [statement("Q1", "normal"), statement("Q2", "preferred"), statement("Q3", "deprecated")],
+                         "P279": [statement("Q4", "normal"), statement("Q5", "deprecated"),
+                                  {"rank": "normal", "mainsnak": {"snaktype": "novalue"}}]}}
+    assert (_targets(entity, "P31"), _targets(entity, "P279")) == (["Q2"], ["Q4"])
+
+
+def test_the_live_checks_see_only_the_documented_fields():
+    # They run on a push to master, and a deployment waits for them.
+    document = {"entity_url": "u", "entity": "e", "surface_text": [], "seed_category": "s"}
+    assert dig_response([document], used=1, failed=0)["data"] == [document]
+
+
 async def test_a_seed_with_only_subcategories_leaves_nothing_out(tmp_path):
     store = cached_loans(tmp_path)
     store.ensure_node("Category:Money", "test")
@@ -200,9 +277,9 @@ async def test_a_half_read_item_is_read_again(tmp_path):
         pages = [p for p in PAGES if not p.endswith("Loans")]
         assert not await facts.hydrate(pages)
         store.graph.nodes["Loan_Shark_(film)"]["wikidata_id"] = "Q3"   # the id is known from the cache file
-        assert facts.is_a("Q3") is None and facts.named_thing("Q3") is None
+        assert facts.is_a("Q3") is None and facts.kinds("Q3") == []
         assert await facts.hydrate(pages)
-        assert facts.named_thing("Q3") == "creative work"
+        assert facts.kinds("Q3") == ["creative work"]
 
 
 @pytest.mark.parametrize("answer", [{"error": {"code": "maxlag"}}, {"batchcomplete": True}, ValueError("not JSON")])
@@ -226,8 +303,9 @@ async def test_a_restart_during_an_outage_says_not_read(tmp_path):
 
 
 async def test_without_pages_none_are_read_or_listed(tmp_path):
-    body = await dig(tmp_path, wikidata=True, return_pages=False, return_categories=True)
-    assert body["left_out"] == []
+    asked = []
+    body = await dig(tmp_path, lambda p: asked.append(p["titles"]) or wikipedia(p), wikidata=True, return_pages=False)
+    assert body["left_out"] == [] and asked == ["Category:Loans|Loans"]   # only what the seed is about
 
 
 async def test_parents_are_the_categories_this_dig_went_through(tmp_path):
@@ -267,3 +345,65 @@ async def test_facts_about_wikipedia_itself_are_not_given(tmp_path, monkeypatch)
     monkeypatch.setitem(FACTS, "Q2", ("types of loan", ["Q13406463"], []))
     data = {d["entity"]: d for d in (await dig(tmp_path, wikidata=True))["data"]}
     assert data["Payday_loan"]["is_a"] == []
+
+
+async def test_a_list_page_stays(tmp_path, monkeypatch):
+    # On Wikidata a list article is, further up, a publication.
+    monkeypatch.setitem(FACTS, "Q13406463", ("Wikimedia list article", [], ["Q732577"]))
+    monkeypatch.setitem(FACTS, "Q2", ("types of loan", ["Q13406463"], []))
+    assert "Payday_loan" in {d["entity"] for d in (await dig(tmp_path, wikidata=True))["data"]}
+
+
+async def test_the_server_asks_wikipedia_for_pages_and_wikidata_for_items(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "settings", type("Settings", (), {
+        "cache_file_path": str(tmp_path / "g.json"), "persist_interval_seconds": 0, "sparql_timeout_seconds": 1}))
+    async with main.lifespan(app):
+        facts = app.state.wikidata
+    assert "wikipedia.org" in facts.wikipedia.api_url and "wikidata.org" in facts.wikidata.api_url
+
+
+async def test_every_page_of_a_big_category_is_read_and_50_are_asked_for_at_a_time(tmp_path, monkeypatch):
+    store, asked = cached_loans(tmp_path), []
+    for n in range(120):
+        monkeypatch.setitem(PAGES, f"Lender_{n}", (f"Q7{n:03}", None))
+        monkeypatch.setitem(FACTS, f"Q7{n:03}", (f"lender {n}", [], ["Q1"]))
+        store.ensure_node(f"Lender_{n}", "test")
+        store.ensure_edge(LOANS, f"Lender_{n}")
+        store.mark_synonyms_hydrated(f"Lender_{n}")
+        store.set_abstract(f"Lender_{n}", None, "2026-12-23")
+    body = await dig(tmp_path, lambda p: asked.append(p) or wikipedia(p), lambda p: asked.append(p) or wikidata(p),
+                     store, wikidata=True)
+    assert all(d["is_a"] for d in body["data"] if d["entity"].startswith("Lender_"))
+    assert max(len((p.get("titles") or p["ids"]).split("|")) for p in asked) == 50
+    # What the answers are read for is asked for.
+    for p in asked:
+        if p["action"] == "query":
+            assert (p["redirects"], p["ppprop"], p["prop"]) == ("1", "wikibase_item", "pageprops|description")
+        else:
+            assert p["props"] == "claims|labels"
+
+
+async def test_the_shortest_chain_wins_and_a_circle_ends(tmp_path, monkeypatch):
+    monkeypatch.setitem(FACTS, "Q2", ("payday loan", [], ["Q20", "Q1"]))   # straight, and by way of Q20
+    monkeypatch.setitem(FACTS, "Q10", ("lending", [], ["Q1"]))             # a circle
+    data = {d["entity"]: d for d in (await dig(tmp_path, wikidata=True))["data"]}
+    assert [f["id"] for f in data["Payday_loan"]["kind_of_seed"]] == ["Q1"]
+
+
+async def test_the_subject_is_the_main_topic_and_the_page_of_the_same_name(tmp_path, monkeypatch):
+    monkeypatch.setitem(PAGES, "Loans", ("Q77", None))   # "potato": one item as food, one as plant
+    monkeypatch.setitem(FACTS, "Q5000", ("ratio", [], ["Q77"]))
+    data = {d["entity"]: d for d in (await dig(tmp_path, wikidata=True))["data"]}
+    assert data["Payday_loan"]["kind_of_seed"][-1]["id"] == "Q1"           # the category's main topic
+    assert data["Loan-to-value_ratio"]["kind_of_seed"][-1]["id"] == "Q77"  # the page "Loans" leads to
+    assert data["Payday_loan"]["description"] == "short term loan"
+
+
+async def test_each_seed_is_judged_on_its_own(tmp_path):
+    store = cached_loans(tmp_path)
+    store.ensure_node("Category:Lenders", "test")
+    store.ensure_edge("Category:Lenders", "Rapid_Finance")
+    store.mark_structure_hydrated("Category:Lenders")
+    body = await dig(tmp_path, store=store, wikidata=True, categories=[LOANS, "Category:Lenders"])
+    assert {d["seed_category"] for d in body["left_out"] if d["entity"] == "Rapid_Finance"} == {LOANS}
+    assert {d["seed_category"] for d in body["data"] if d["entity"] == "Rapid_Finance"} == {"Category:Lenders"}
