@@ -184,16 +184,20 @@ potato is meant, the one we eat or the plant, and `chosen_because` holds the fac
 | `is_a[]` | What Wikidata says it is |
 | `also_says[]` | Its parts and uses (`has_part`, `has_use`). Shown, never proposed as facts |
 | `how_it_is_obtained[]` | How it is made (`fabrication_method`) |
-| `not_stated[]` | The fields above for which no source states anything |
+| `not_stated[]` | The fields above for which Wikidata states nothing in the properties read: P31 and P279, P527 and P366, P2079 |
 
 | Code | Meaning |
 |---|---|
-| `404` | No source connects the name to the subject. `detail.candidates` lists the things with this name |
+| `404` | No source connects the name to the subject within six "is a" steps. `detail.candidates` lists the things with this name |
 | `409` | More than one thing fits. `detail.candidates` lists them; give a narrower subject |
 | `502` | Wikidata or Wikipedia did not answer. This is not the same as "not stated" |
 
-It never picks by similarity. The first answer takes 10 to 30 seconds, because the classes above the
-name are read one level at a time; they stay in memory for the next one.
+A name can carry a note, as in `Mercury (planet)` or `Mercury_(planet)`: then it is the thing that page
+is about, or `404`. It never picks by similarity. Some things that are true on Wikidata are never what
+is meant (a town is a corporation there); `NOT_BY_WAY_OF` in `describe.py` lists them by hand.
+
+The first answer takes 10 to 30 seconds, because the classes above the name are read one level at a
+time; they stay in memory for the next one.
 
 ### `POST /api/v1/export`
 

@@ -44,12 +44,20 @@ ITEMS = {  # id -> (label, description, names, {property: targets})
     "Q695087": ("Mars, Incorporated", "American global food company", ["Mars, Incorporated"], {"P31": ["Q4830453"]}),
     "Q4830453": ("business", None, [], {"P279": ["Q783794"]}), "Q783794": ("company", None, [], {}),
     "Q312": ("Apple Inc.", "technology company", ["Apple Inc.", "Apple (company)"], {"P31": ["Q4830453"]}),
+    "Q19939": ("tiger", "species of cat", ["tiger"], {"P31": ["Q16521"]}),
+    "Q740762": ("Tiger", "sign of the Chinese zodiac", ["Tiger (zodiac)"], {"P31": ["Q6480"]}),
+    "Q6480": ("sign of the zodiac", None, [], {}),
+    "Q748146": ("Bristol Mercury", "British engine", ["Bristol Mercury", "Mercury"], {"P279": ["Q743004"]}),
+    "Q743004": ("aircraft engine", None, [], {}),
+    "Q7802000": ("Tiger", "town in Georgia", ["Tiger"], {"P31": ["Q2097994"]}),
+    "Q2097994": ("municipal corporation", None, [], {"P279": ["Q167037"]}), "Q167037": ("corporation", None, [], {}),
     "Q213710": ("Apple Records", "record label", ["Apple Records", "Apple", "Apple (label)"], {"P31": ["Q783794"]}),
 }
 PAGES = {"Food": "Q2095", "Fastener": "Q2002016", "Stainless steel": "Q172587", "Potato": "Q10998",
          "Cream": "Q13228", "Planet": "Q634", "Mercury (planet)": "Q308", "Animal": "Q729", "Human": "Q5",
+         "Aircraft engine": "Q743004", "Corporation": "Q167037", "Tiger": "Q19939", "Tiger (zodiac)": "Q740762",
          "Company": "Q783794", "Apple Inc.": "Q312", "Mars Inc.": "Q695087", "Road": "Q34442"}
-REDIRECTS = {"Fasteners": "Fastener", "A2 (disambiguation)": "A2", "Apple (company)": "Apple Inc."}
+REDIRECTS = {"Fasteners": "Fastener", "Planets": "Planet", "Companies": "Company", "Alloys of iron": "Stainless steel", "A2 (disambiguation)": "A2", "Apple (company)": "Apple Inc."}
 MEANINGS = {
     "A2": """'''A2''' may refer to:
 * [[A-2 tool steel]], an air-hardening SAE grade of tool steel
@@ -57,7 +65,9 @@ MEANINGS = {
 * [[A2 road (England)]], a [[road]] with few fastenings
 """,
     "Mars (disambiguation)": "* [[Mars Inc.]], a confectioner and food company",
+    "Tiger (disambiguation)": "* [[Tiger (zodiac)]], one of the animals in the Chinese zodiac",
 }
+ONLY_FOR_ALL_LANGUAGES = {"Q748146"}   # Wikidata keeps these names under "mul"
 
 
 def wikidata(params):
@@ -65,15 +75,22 @@ def wikidata(params):
         asked = params["search"].casefold()
         hits = [(q, name) for q, (_, _, names, _) in ITEMS.items()
                 for name in [next((n for n in names if n.casefold().startswith(asked)), None)] if name]
+        first, size = int(params.get("continue", 0)), int(params["limit"])
+        more = {"search-continue": first + size} if len(hits) > first + size else {}
         return {"search": [{"id": q, "label": ITEMS[q][0], "description": ITEMS[q][1],
-                            "match": {"type": "alias", "text": name}} for q, name in hits]}
+                            "match": {"type": "alias", "text": name}} for q, name in hits[first:first + size]], **more}
+    ids, asked = params["ids"].split("|"), params["languages"].split("|")
+    assert len(ids) <= 50, "Wikidata refuses more than 50"
+
+    def language(q):
+        return "mul" if q in ONLY_FOR_ALL_LANGUAGES else "en"
     return {"entities": {q: {
-        "labels": {"en": {"value": ITEMS[q][0]}},
-        "aliases": {"en": [{"value": n} for n in ITEMS[q][2]]} if ITEMS[q][2] else {},
+        "labels": {language(q): {"value": ITEMS[q][0]}} if language(q) in asked else {},
+        "aliases": {language(q): [{"value": n} for n in ITEMS[q][2]]} if ITEMS[q][2] and language(q) in asked else {},
         "descriptions": {"en": {"value": ITEMS[q][1]}} if ITEMS[q][1] else {},
         "claims": {p: [{"rank": "normal", "mainsnak": {"datavalue": {"value": {"id": t}}}} for t in targets]
                    for p, targets in ITEMS[q][3].items()},
-    } for q in params["ids"].split("|")}}
+    } for q in ids}}
 
 
 def wikipedia(params):
@@ -206,3 +223,75 @@ async def test_an_outage_is_not_the_same_as_not_known(tmp_path, wiki, data):
 @pytest.mark.parametrize("name, subject", [("", "food"), ("Potato", " "), ("Potato|Q5", "food"), ("Potato", "[[x]]")])
 async def test_a_name_that_no_page_can_have_is_refused(tmp_path, name, subject):
     assert (await describe(tmp_path, name, subject)).status_code in (400, 422)
+
+
+async def test_a_line_about_another_meaning_is_not_used_when_the_name_has_its_own_page(tmp_path):
+    # Wikidata does not lead from the tiger to "animal". The sign of the zodiac is no answer to that.
+    answer = await describe(tmp_path, "Tiger", "animal")
+    assert answer.status_code == 404
+    assert "Q19939" in [c["id"] for c in answer.json()["detail"]["candidates"]]
+
+
+async def test_all_things_with_the_name_are_read_and_not_only_the_first_50(tmp_path, monkeypatch):
+    for n in range(60):
+        monkeypatch.setitem(ITEMS, f"Q90{n:02}", ("Cream", "album", ["Cream"], {"P31": ["Q16521"]}))
+    monkeypatch.setitem(ITEMS, "Q9999", ("Cream", "a third cream", ["Cream"], {"P279": ["Q2095"]}))
+    monkeypatch.delitem(PAGES, "Cream")   # so that nothing settles it
+    answer = await describe(tmp_path, "cream", "food")
+    assert answer.status_code == 409
+    assert "Q9999" in [c["id"] for c in answer.json()["detail"]["candidates"]]
+
+
+async def test_a_name_that_is_the_same_in_all_languages_counts(tmp_path):
+    body = (await describe(tmp_path, "Mercury", "aircraft engine")).json()
+    assert (body.get("wikidata_id"), body.get("label")) == ("Q748146", "Bristol Mercury")
+
+
+async def test_a_town_is_not_offered_as_a_corporation(tmp_path):
+    assert (await describe(tmp_path, "Tiger", "corporation")).status_code == 404
+
+
+@pytest.mark.parametrize("name, one, many", [("Mercury", "planet", "planets"), ("Apple", "company", "companies")])
+async def test_a_subject_in_the_plural_gives_the_same_thing(tmp_path, name, one, many):
+    ids = {(await describe(tmp_path, name, subject)).json().get("wikidata_id") for subject in (one, many)}
+    assert len(ids) == 1 and None not in ids
+
+
+async def test_a_line_is_found_by_the_name_wikipedia_gives_the_subject(tmp_path):
+    # "Alloys of iron" is not in any line; the page it leads to, "Stainless steel", is.
+    assert (await describe(tmp_path, "A2", "alloys of iron")).json().get("wikidata_id") == "Q3600978"
+
+
+async def test_the_subject_is_a_whole_word_and_may_hold_any_sign(tmp_path, monkeypatch):
+    monkeypatch.setitem(MEANINGS, "A2", "* A2, a grade of [[stainless steel]] seen in New York\n* A2, a [[road]] for C++\n")
+    assert (await describe(tmp_path, "A2", "news")).status_code == 404
+    assert (await describe(tmp_path, "A2", "C++")).json().get("wikidata_id") == "Q34443"
+
+
+@pytest.mark.parametrize("name, subject, item", [
+    ("Mercury_(planet)", "planet", "Q308"), ("Mercury (planet)", "planets", "Q308"), ("table_salt", "food", "Q11254")])
+async def test_a_name_can_be_written_as_dig_gives_it(tmp_path, name, subject, item):
+    assert (await describe(tmp_path, name, subject)).json().get("wikidata_id") == item
+
+
+async def test_a_name_with_a_note_is_that_page_or_nothing(tmp_path):
+    # There are two planets called Mercury, and the page asked for is about neither.
+    assert (await describe(tmp_path, "Mercury (planet)", "food")).status_code == 404
+    assert (await describe(tmp_path, "Mercury (mythology)", "planet")).status_code == 404
+
+
+async def test_the_last_fact_of_the_longest_chain_has_its_name(tmp_path, monkeypatch):
+    for n in range(1, 6):
+        monkeypatch.setitem(ITEMS, f"Q70{n}", (f"class {n}", None, [], {"P279": [f"Q70{n + 1}" if n < 5 else "Q2095"]}))
+    monkeypatch.setitem(ITEMS, "Q700", ("Zog", None, ["Zog"], {"P279": ["Q701"]}))
+    body = (await describe(tmp_path, "Zog", "food")).json()
+    assert labels(body["chosen_because"]) == ["class 1", "class 2", "class 3", "class 4", "class 5", "food"]
+
+
+async def test_a_page_that_arrives_without_its_text_is_an_outage(tmp_path):
+    def cut(params):
+        answer = wikipedia(params)
+        for page in answer["query"]["pages"]:
+            page.pop("revisions", None)
+        return answer
+    assert (await describe(tmp_path, "A2", "fasteners", cut)).status_code == 502

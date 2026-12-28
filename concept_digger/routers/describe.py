@@ -44,7 +44,7 @@ async def describe_name(
     name: str = Query(..., description="One name, e.g. 'Potato'"),
     subject: str = Query(..., description="What it is about, e.g. 'food'. It decides which potato is meant."),
 ):
-    name, subject = " ".join(name.split()), " ".join(subject.split())
+    name, subject = (" ".join(given.replace("_", " ").split()) for given in (name, subject))   # /dig gives "Table_salt"
     for given in (name, subject):
         if not is_valid_title(given):
             raise HTTPException(status_code=400, detail=f"'{given}' cannot be the name of a page.")

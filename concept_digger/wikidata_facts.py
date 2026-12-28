@@ -69,7 +69,7 @@ class WikidataFacts:
 
     # ------------------------------------------------------------------ reading
     async def _pages(self, names: List[str]) -> Dict[str, dict]:
-        """{name: {"id", "description", "redirected"}} for pages that have a Wikidata item."""
+        """{name: {"id", "title", "description", "redirected"}} for pages that have a Wikidata item."""
         found: Dict[str, dict] = {}
         for start in range(0, len(names), IDS_PER_REQUEST):
             batch = names[start:start + IDS_PER_REQUEST]
@@ -94,7 +94,7 @@ class WikidataFacts:
                 page = pages.get(redirects.get(title, title)) or {}
                 item = (page.get("pageprops") or {}).get("wikibase_item")
                 if item:
-                    found[name] = {"id": item, "description": page.get("description"),
+                    found[name] = {"id": item, "title": page["title"], "description": page.get("description"),
                                    "redirected": title in redirects}
         return found
 
