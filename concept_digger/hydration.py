@@ -44,6 +44,8 @@ _COMMA_SPLIT = re.compile(r"\s*,(?:\s+|$)")
 _TAXON_RANK = re.compile(r"\s+(?:var|subvar|subsp|ssp|f|nom|sensu)\.\s.*$")
 _TRAILING_PARENS = re.compile(r"\s+\([^()]*\)$")
 _TRAILING_ABBREVIATIONS = re.compile(r"(?:\s+\S+\.)+$")
+# The ones that are stripped after a single word: Linnaeus, Miller, Reichenbach and company forms
+_KNOWN_ABBREVIATIONS = frozenset({"l.", "mill.", "rchb.", "co.", "corp.", "inc.", "ltd.", "s.a."})
 # A salt of several cations names them in a comma list before the shared anion
 # ("sodium, potassium tartrate"): one name, not "sodium" plus "potassium tartrate".
 _CATIONS = frozenset({
@@ -69,15 +71,14 @@ def _split_names(raw: str) -> Iterable[str]:
 
 def _strip_trailing_abbreviations(name: str) -> str:
     """Strip trailing author, company and rank abbreviations ("granadilla mill.",
-    "sorghum saccharatum pers.", "givaudan s.a."). A single letter after a single word is part of
-    the name ("vitamin a."): only its period goes. "l." is the exception (Linnaeus, as in
-    "capsicum l.")."""
+    "sorghum saccharatum pers.", "givaudan s.a."). After a single word only a known one is stripped;
+    any other belongs to the name, and only its period goes ("monosodium glutamate.")."""
     match = _TRAILING_ABBREVIATIONS.search(name)
     if not match:
         return name
     rest, tail = name[:match.start()], match.group().strip()
     single_word = len(rest.split()) == 1 and not rest.endswith(".")  # "c. a." is genus + species
-    if single_word and len(tail) == 2 and tail[0].isalpha() and tail != "l.":
+    if single_word and tail not in _KNOWN_ABBREVIATIONS:
         return name[:-1]
     return rest
 
@@ -89,7 +90,7 @@ def clean_alt_names(names: Iterable[str]) -> List[str]:
         for name in _split_names(raw.lower()):
             name = _TAXON_RANK.sub("", " ".join(name.split()))
             name = _strip_trailing_abbreviations(_TRAILING_PARENS.sub("", name)).strip()
-            if name:
+            if len(name.rstrip(".")) > 1:   # one letter would match almost any text
                 cleaned.append(name)
     return cleaned
 
