@@ -29,6 +29,7 @@ from typing import List
 import httpx
 
 from .config import settings
+from .utils import wait_before_retry
 
 # HTTP statuses worth retrying after a backoff — 429 (rate limited) and 503
 # (endpoint temporarily overloaded), matching DBpedia's own operational
@@ -101,11 +102,7 @@ class SparqlClient:
         return httpx.Timeout(read, connect=min(10.0, read), pool=10.0)
 
     async def _backoff(self, attempt: int, retry_after: str | None = None) -> None:
-        try:
-            delay = float(retry_after) if retry_after else 2.0 * attempt
-        except ValueError:
-            delay = 2.0 * attempt
-        await asyncio.sleep(delay)
+        await wait_before_retry(self.endpoint, attempt, retry_after)
 
     async def _execute(self, client: httpx.AsyncClient, query: str) -> dict:
         """Shared retry/throttle loop. Returns the raw decoded JSON payload;
