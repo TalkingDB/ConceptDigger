@@ -167,6 +167,11 @@ async def run_dig(
     for uri in all_uris:
         if not store.is_synonyms_hydrated(uri):
             await hydration.hydrate_synonyms(uri, budget)
+    # Abstracts don't affect /dig's output or status: a Wikipedia outage only
+    # leaves those nodes un-hydrated, and the next /dig or /hydrate-abstracts
+    # call retries them. Capped, so a dig over a large uncached root does not
+    # outlive gateway timeouts; /hydrate-abstracts fetches the rest.
+    await hydration.hydrate_abstracts(all_uris, limit=settings.abstracts_per_request)
 
     logger.info(
         "dig batch finished: seeds=%d matched=%d sparql_calls_used=%d",
@@ -177,6 +182,9 @@ async def run_dig(
         digged_data = build_documents(store, matched_fixed)
     else:
         digged_data = build_documents(store, ((uri, uri) for uri in matched_legacy))
+
+    async with store.write_lock():  # the throttled writes may have skipped the last hydrations
+        await store.persist(force=True)
 
     no_queries_failed = budget.failed == 0
     all_queries_failed = budget.used > 0 and budget.failed == budget.used and len(digged_data) == 0
