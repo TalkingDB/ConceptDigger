@@ -196,7 +196,7 @@ A name can carry a note, as in `Mercury (planet)` or `Mercury_(planet)`: then it
 is about, or `404`. It never picks by similarity. Some things that are true on Wikidata are never what
 is meant (a town is a corporation there); `NOT_BY_WAY_OF` in `describe.py` lists them by hand.
 
-The first answer takes 10 to 30 seconds, because the classes above the name are read one level at a
+The first answer takes 10 to 50 seconds, because the classes above the name are read one level at a
 time; they stay in memory for the next one.
 
 ### `POST /api/v1/export`
