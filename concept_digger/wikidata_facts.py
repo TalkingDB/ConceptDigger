@@ -24,6 +24,7 @@ from .wikipedia_client import WikipediaClient, WikipediaTransientError, is_valid
 
 logger = logging.getLogger(__name__)
 
+LANGUAGES = "en|mul"  # English, and "mul" for a name that is the same in all languages
 IDS_PER_REQUEST = 50  # the limit of both APIs for a client that is not a registered bot
 MAX_STEPS = 6         # how far up "subclass of" to read
 # A kind this common among the seed's own pages is what the category is about, so it stays.
@@ -102,7 +103,7 @@ class WikidataFacts:
             batch = todo[:IDS_PER_REQUEST]
             payload = await self.wikidata._get(self.http_client, {
                 "action": "wbgetentities", "format": "json", "formatversion": "2",
-                "ids": "|".join(batch), "props": "claims|labels", "languages": "en"})
+                "ids": "|".join(batch), "props": "claims|labels", "languages": LANGUAGES})
             # Wikidata drops the last items of an answer over 12 MB, with only a warning (50 countries
             # are enough). What is missing is asked for again; a deleted item is not missing.
             arrived = {q: entity for q, entity in (payload.get("entities") or {}).items() if q in batch}
@@ -110,7 +111,7 @@ class WikidataFacts:
                 raise WikipediaTransientError(f"an answer without items: {str(payload)[:200]}")
             for asked, entity in arrived.items():
                 self.items[asked] = {
-                    "label": ((entity.get("labels") or {}).get("en") or {}).get("value"),
+                    "label": in_english(entity, "labels"),
                     **{relation: _targets(entity, prop) for relation, prop in RELATIONS},
                     "main_topic": _targets(entity, "P301"),  # only on a category
                 }
@@ -253,6 +254,11 @@ class SeedFacts:
         return {"wikidata_id": item, "description": node.get("description"),
                 "is_a": self.facts.is_a(item) if item else [] if "wikidata_id" in node else None,
                 "kind_of_seed": next((chain for q, chain in chains.items() if q in self.subjects), None)}
+
+
+def in_english(entity: dict, field: str) -> Optional[str]:
+    texts = entity.get(field) or {}
+    return (texts.get("en") or texts.get("mul") or {}).get("value")
 
 
 def _targets(entity: dict, prop: str) -> List[str]:
