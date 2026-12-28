@@ -164,7 +164,7 @@ class SparqlClient:
             try:
                 resp.raise_for_status()
             except httpx.HTTPStatusError as exc:
-                if exc.response.status_code >= 500:
+                if exc.response.status_code == 429 or exc.response.status_code >= 500:
                     raise SparqlTransientError(
                         f"SPARQL endpoint returned HTTP {exc.response.status_code}"
                     ) from exc

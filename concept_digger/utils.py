@@ -20,7 +20,7 @@ async def wait_before_retry(url: str, attempt: int, retry_after: Optional[str] =
         delay = float(retry_after) if retry_after else 2.0 * attempt
     except ValueError:
         delay = 2.0 * attempt
-    delay = min(MAX_RETRY_WAIT_SECONDS, delay)  # in this order "nan" gives the limit
+    delay = max(0.0, min(MAX_RETRY_WAIT_SECONDS, delay))  # in this order "nan" gives the limit
     logger.warning("lookup failed at %s: retry %d in %.0f s (it asked for: %s)", url, attempt, delay, retry_after or "nothing")
     await asyncio.sleep(delay)
 
