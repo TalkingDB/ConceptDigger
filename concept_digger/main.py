@@ -6,7 +6,7 @@ once at startup (lifespan) and stashed on app.state, so every request
 handler shares the same in-memory graph and connection pool.
 
 Run directly with:
-    uvicorn app.main:app --host 0.0.0.0 --port 5007
+    uvicorn concept_digger.main:app --host 0.0.0.0 --port 5007
 
 """
 import logging
@@ -17,9 +17,9 @@ from fastapi import FastAPI, Request
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 
-logging.getLogger("app").setLevel(logging.INFO)
-if not logging.getLogger("app").handlers:
-    logging.getLogger("app").addHandler(logging.StreamHandler())
+logging.getLogger("concept_digger").setLevel(logging.INFO)
+if not logging.getLogger("concept_digger").handlers:
+    logging.getLogger("concept_digger").addHandler(logging.StreamHandler())
 
 
 from .config import settings
@@ -29,15 +29,16 @@ from .hydration import HydrationService
 from .routers import dig, health, hydrate, graph, graph_data, synonyms
 from .routers.synonyms import patch_openapi_file_enum
 from .sparql_client import SparqlTransientError, sparql_client
+from .wikipedia_client import wikipedia_client
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    store = GraphStore(settings.cache_file_path)
+    store = GraphStore(settings.cache_file_path, settings.persist_interval_seconds)
     http_client = httpx.AsyncClient(
         timeout=httpx.Timeout(settings.sparql_timeout_seconds, connect=10.0, pool=10.0),
     )
-    hydration = HydrationService(store, sparql_client, http_client)
+    hydration = HydrationService(store, sparql_client, http_client, wikipedia_client)
 
     app.state.store = store
     app.state.hydration = hydration

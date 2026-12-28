@@ -66,9 +66,40 @@ class Settings:
     # a volume in production.
     cache_file_path: str = field(default_factory=lambda: _env_str("CACHE_FILE_PATH", "data/graph_cache.json"))
 
+    # Minimum gap (seconds) between writes of that cache while hydrating. Each
+    # write serialises the whole graph, so writing after every hydration made
+    # a deep /dig quadratic in CPU (the cache grows with every article, and at
+    # max_depth 4 the dig spent its time in json.dump while the SPARQL endpoint
+    # sat idle). A /dig and the /hydrate-* endpoints always write once at the
+    # end. 0 writes after every hydration, as before.
+    persist_interval_seconds: float = field(default_factory=lambda: _env_float("PERSIST_INTERVAL_SECONDS", 30))
+
     # After each successful export write, older JSON files in data/exports/
     # are deleted until at most this many remain. 0 disables pruning.
     export_max_files: int = field(default_factory=lambda: _env_int("EXPORT_MAX_FILES", 50))
+
+    # Page abstracts (the Wikipedia intro text) come from the MediaWiki API,
+    # because public DBpedia no longer serves rdfs:comment / dbo:abstract.
+    # Wikipedia rejects requests (HTTP 403) whose User-Agent has no contact
+    # details, so the default names this project's repository.
+    wikipedia_api_url: str = field(
+        default_factory=lambda: _env_str("WIKIPEDIA_API_URL", "https://en.wikipedia.org/w/api.php")
+    )
+    wikipedia_user_agent: str = field(
+        default_factory=lambda: _env_str(
+            "WIKIPEDIA_USER_AGENT", "ConceptDigger/2.0 (https://github.com/TalkingDB/ConceptDigger)"
+        )
+    )
+    wikipedia_timeout_seconds: float = field(default_factory=lambda: _env_float("WIKIPEDIA_TIMEOUT_SECONDS", 20))
+    # Requests are made one after another; this gap keeps a full-corpus
+    # backfill polite towards the public API.
+    wikipedia_min_interval_seconds: float = field(
+        default_factory=lambda: _env_float("WIKIPEDIA_MIN_INTERVAL_SECONDS", 0.2)
+    )
+    wikipedia_max_retries: int = field(default_factory=lambda: _env_int("WIKIPEDIA_MAX_RETRIES", 3))
+    # Most pages one /dig or /hydrate-abstracts call fetches abstracts for (20 per Wikipedia
+    # call), so a request stays well inside gateway timeouts; the response says how many remain.
+    abstracts_per_request: int = field(default_factory=lambda: _env_int("ABSTRACTS_PER_REQUEST", 1000))
 
     elasticsearch_url: str = field(default_factory=lambda: _env_str("ELASTICSEARCH_URL", "http://localhost:9200"))
     elasticsearch_index: str = field(default_factory=lambda: _env_str("ELASTICSEARCH_INDEX", "train-synonyms"))
