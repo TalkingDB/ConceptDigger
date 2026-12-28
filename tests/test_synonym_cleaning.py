@@ -18,8 +18,7 @@ from concept_digger.hydration import clean_alt_names, keep_redirect
     ("iron(II) sulfate", ["iron(ii) sulfate"]),
     ("St. John's wort", ["st. john's wort"]),
     ("Mercury", ["mercury"]),
-    # authors and company suffixes are stripped, also after a single word; a single letter after
-    # a single word is part of the name, except Linnaeus ("l.")
+    # authors and company suffixes are stripped; after a single word only the known ones
     ("Mentha spicata L.", ["mentha spicata"]),
     ("granadilla mill.", ["granadilla"]),
     ("astrophea rchb.", ["astrophea"]),
@@ -28,7 +27,12 @@ from concept_digger.hydration import clean_alt_names, keep_redirect
     ("Capsicum L.", ["capsicum"]),
     ("Vitamin A.", ["vitamin a"]),
     ("Vitamin B12", ["vitamin b12"]),
-    ("c. a. var. longipes", ["c."]),
+    # any other last word belongs to the name, and only its period goes
+    ("Monosodium glutamate.", ["monosodium glutamate"]),
+    ("Sweet basil.", ["sweet basil"]),
+    ("Vitamin B12.", ["vitamin b12"]),
+    # one letter would match almost any text
+    ("c. a. var. longipes", []),
     # a trailing comma is a separator, not part of the name
     ("mangosteen,", ["mangosteen"]),
     ("eleocharis plantaginea,\neleocharis tuberosa", ["eleocharis plantaginea", "eleocharis tuberosa"]),
