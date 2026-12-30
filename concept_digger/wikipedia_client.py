@@ -21,6 +21,7 @@ from urllib.parse import unquote
 import httpx
 
 from .config import settings
+from .utils import wait_before_retry
 
 # The API caps intro extracts at 20 pages per request.
 MAX_TITLES_PER_REQUEST = 20
@@ -86,11 +87,7 @@ class WikipediaClient:
             self._last_call_at = time.monotonic()
 
     async def _backoff(self, attempt: int, retry_after: Optional[str] = None) -> None:
-        try:
-            delay = float(retry_after) if retry_after else 2.0 * attempt
-        except ValueError:
-            delay = 2.0 * attempt
-        await asyncio.sleep(delay)
+        await wait_before_retry(self.api_url, attempt, retry_after)
 
     async def _get(self, client: httpx.AsyncClient, params: dict) -> dict:
         attempt = 0
