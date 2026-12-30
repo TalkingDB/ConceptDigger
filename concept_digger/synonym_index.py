@@ -311,7 +311,7 @@ def _phrase_pattern(phrase: str) -> re.Pattern:
     parts = [re.escape(part) for part in phrase.split() if part]
     if not parts:
         return re.compile(r"a^")
-    return re.compile(rf"(?<!\w){r'\s+'.join(parts)}(?!\w)", re.IGNORECASE)
+    return re.compile(r"(?<!\w)" + r"\s+".join(parts) + r"(?!\w)", re.IGNORECASE)
 
 
 def _allowed_edits(term: str) -> int:

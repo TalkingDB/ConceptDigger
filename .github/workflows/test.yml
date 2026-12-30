@@ -11,12 +11,17 @@ jobs:
   test:
     name: pytest
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The lowest version pyproject.toml allows, and the one the Dockerfile uses.
+        python-version: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
 
       - name: Install dependencies
         run: |
@@ -25,15 +30,16 @@ jobs:
 
       # Pull requests run the offline tests only: the live tests depend on the public
       # DBpedia endpoint, which is often slow or down and then fails every PR. Pushes to
-      # main/master (which gate the deployment) and manual runs still run everything.
+      # main/master (which gate the deployment) and manual runs still run everything, on 3.12 only:
+      # one pass over the live endpoint is enough.
       - name: Run test suite
         env:
-          MARKERS: ${{ github.event_name == 'pull_request' && 'not live' || '' }}
+          MARKERS: ${{ (github.event_name == 'pull_request' || matrix.python-version == '3.11') && 'not live' || '' }}
         run: pytest tests/ -m "$MARKERS"
 
       - name: Upload test records
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-records
+          name: test-records-${{ matrix.python-version }}
           path: tests/records/
