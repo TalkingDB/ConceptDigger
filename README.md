@@ -19,6 +19,7 @@ A [REST](https://developer.mozilla.org/en-US/docs/Glossary/REST) service that wa
 - **Dig** a category to the depth you choose ([concepts](docs/concepts.md#wikipedia-categories)).
 - **Name** every member: labels, alternate names, redirects and disambiguation pages ([surface texts](docs/concepts.md#surface-texts-every-name-for-a-thing)).
 - **Say what each page is**, on request, with facts from Wikidata that each carry a link ([reference](docs/reference.md#post-apiv1dig)).
+- **Describe** one name for one subject, such as potato as a food ([reference](docs/reference.md#get-apiv1describenamepotatosubjectfood)).
 - **Cache** what it found, so the second dig is fast ([hydration and the cache](docs/concepts.md#hydration-and-the-cache)).
 
 ## Try it

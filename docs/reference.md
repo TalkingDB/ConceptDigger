@@ -172,6 +172,33 @@ Status codes:
 | `502` | The SPARQL endpoint was unavailable for a call that could not be skipped |
 
 
+### `GET /api/v1/describe?name=Potato&subject=food`
+
+What one name is, with facts from Wikidata that each carry a `source_url`. The subject decides which
+potato is meant, the one we eat or the plant, and `chosen_because` holds the facts that say so.
+
+| Field | Meaning |
+|---|---|
+| `wikidata_id`, `label`, `description`, `source_url` | The thing that is meant |
+| `chosen_because[]` | What connects it to the subject: "is a" facts, a line on Wikipedia's page of the meanings of the name (`described_as`), or the Wikipedia page of this name (`page_of_this_name`) |
+| `is_a[]` | What Wikidata says it is |
+| `also_says[]` | Its parts and uses (`has_part`, `has_use`). Shown, never proposed as facts |
+| `how_it_is_obtained[]` | How it is made (`fabrication_method`) |
+| `not_stated[]` | The fields above for which Wikidata states nothing in the properties read: P31 and P279, P527 and P366, P2079 |
+
+| Code | Meaning |
+|---|---|
+| `404` | No source connects the name to the subject within six "is a" steps. `detail.candidates` lists the things with this name |
+| `409` | More than one thing fits. `detail.candidates` lists them; give a narrower subject |
+| `502` | Wikidata or Wikipedia did not answer. This is not the same as "not stated" |
+
+A name can carry a note, as in `Mercury (planet)` or `Mercury_(planet)`: then it is the thing that page
+is about, or `404`. It never picks by similarity. Some things that are true on Wikidata are never what
+is meant (a town is a corporation there); `NOT_BY_WAY_OF` in `describe.py` lists them by hand.
+
+The first answer takes 10 to 50 seconds, because the classes above the name are read one level at a
+time; they stay in memory for the next one.
+
 ### `POST /api/v1/export`
 
 Writes cached `/dig`-format records to `data/exports/` for one category. No SPARQL.
@@ -364,6 +391,7 @@ concept_digger/
   main.py            FastAPI app and startup wiring
   config.py          Environment-driven settings
   category.py        Input normalization and validation
+  describe.py        What one name is, for one subject, for /describe
   dig.py             Traversal and output building for /dig
   export.py          JSON file export and cache-only traversal for /export
   hydration.py       SPARQL call counter and hydration of structure, synonyms and abstracts
@@ -372,7 +400,7 @@ concept_digger/
   wikidata_facts.py  What each page is, from Wikidata, for /dig with `wikidata`
   graph_store.py     In-memory graph, JSON cache, de-duplication
   utils.py           Label conversion and name safety checks
-  routers/           dig, hydrate, graph, graph_data, health
+  routers/           dig, describe, hydrate, graph, graph_data, health
 tests/               unit + functional API tests, fixtures, golden files
 Dockerfile
 docker-compose.yml
