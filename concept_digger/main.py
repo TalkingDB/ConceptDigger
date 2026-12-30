@@ -29,7 +29,8 @@ from .hydration import HydrationService
 from .routers import dig, health, hydrate, graph, graph_data, synonyms
 from .routers.synonyms import patch_openapi_file_enum
 from .sparql_client import SparqlTransientError, sparql_client
-from .wikipedia_client import wikipedia_client
+from .wikidata_facts import WikidataFacts
+from .wikipedia_client import wikidata_client, wikipedia_client
 
 
 @asynccontextmanager
@@ -42,6 +43,7 @@ async def lifespan(app: FastAPI):
 
     app.state.store = store
     app.state.hydration = hydration
+    app.state.wikidata = WikidataFacts(store, http_client, wikipedia_client, wikidata_client)
     app.state.http_client = http_client
 
     yield

@@ -423,7 +423,7 @@ def dig_response(documents: list[dict], *, used: int, failed: int) -> dict:
         status=status,
         failed_requests=failed,
         error=error,
-    ).model_dump(mode="json")
+    ).model_dump(mode="json", exclude_unset=True)
 
 
 async def _call_case(stack: LiveStack, case: Case, run: CaseRun) -> None:

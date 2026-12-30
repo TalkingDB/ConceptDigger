@@ -14,6 +14,7 @@ Problems seen when running or calling ConceptDigger, with the cause and the fix.
 | Digs are slow | Every call is spaced by `SPARQL_MIN_INTERVAL_SECONDS` and retried on 429 and 5xx; the public endpoint is shared and often busy | Dig smaller trees, keep the cache, or use a self hosted endpoint |
 | Wikipedia abstracts fail with 403 | `WIKIPEDIA_USER_AGENT` has no contact details | Keep a URL or email in the user agent |
 | Results look partial, with no error | A lookup failed repeatedly and was skipped; the response is not always flagged as incomplete | Run the same dig again; nodes are only marked hydrated after every lookup succeeds, so missing parts are retried |
+| `is_a` is `null` and `status` is `incomplete` | Wikipedia or Wikidata did not answer | Run the same dig again; pages that were not read are asked for again |
 | New Wikipedia names never appear | The cache never expires | Delete the cache file (`CACHE_FILE_PATH`, default `data/graph_cache.json`) and dig again |
 | Deep digs slow down as the cache grows | Each cache write saves the whole graph | Keep `PERSIST_INTERVAL_SECONDS` above 0 (default 30) |
 | `data/exports/` keeps growing | Exports are pruned to the newest `EXPORT_MAX_FILES` (50); `0` turns pruning off | Set a positive value |

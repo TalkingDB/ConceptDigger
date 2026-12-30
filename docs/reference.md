@@ -92,6 +92,7 @@ Base path: `/api/v1`. Interactive docs: `http://localhost:5007/docs`.
 | `return_categories` | bool | `true` | Include sub-categories in the output |
 | `return_pages` | bool | `true` | Include member articles in the output |
 | `export` | bool | `false` | If true, also write JSON files under `data/exports/` |
+| `wikidata` | bool | `false` | If true, say what each page is, from [Wikidata](https://www.wikidata.org/wiki/Wikidata:Introduction). See below |
 
 `max_depth`, `return_categories` and `return_pages` apply to every category in
 the request.
@@ -102,23 +103,28 @@ Accepted category formats:
 - `https://en.wikipedia.org/wiki/Category:Food_ingredients`
 - `Category:Food_ingredients` or `Category:Food ingredients`
 
-Response: a JSON array with one document per (entity, seed category), with
+Response: a JSON object. `data` holds one document per (entity, seed category), with
 all of the entity's synonyms grouped under `surface_text`. This is the shape
 loaded into [Elasticsearch](https://en.wikipedia.org/wiki/Elasticsearch) (abridged, illustrative):
 
 ```json
-[
-  {
-    "entity_url": "https://en.wikipedia.org/wiki/Category:Spices",
-    "entity": "spices",
-    "surface_text": [
-      { "text": "ben oil", "how_this_record": "rdfs:label" },
-      { "text": "behen oil", "how_this_record": "redirect" },
-      { "text": "oil of ben", "how_this_record": "redirect" }
-    ],
-    "seed_category": "Category:Food_ingredients"
-  }
-]
+{
+  "data": [
+    {
+      "entity_url": "https://en.wikipedia.org/wiki/Ben_oil",
+      "entity": "Ben_oil",
+      "surface_text": [
+        { "text": "ben oil", "how_this_record": "rdfs:label" },
+        { "text": "behen oil", "how_this_record": "redirect" },
+        { "text": "oil of ben", "how_this_record": "redirect" }
+      ],
+      "seed_category": "Category:Food_ingredients"
+    }
+  ],
+  "status": "complete",
+  "failed_requests": 0,
+  "error": null
+}
 ```
 
 | Field | Meaning |
@@ -129,10 +135,32 @@ loaded into [Elasticsearch](https://en.wikipedia.org/wiki/Elasticsearch) (abridg
 | `surface_text[].how_this_record` | Where the synonym came from: `rdfs:label`, `alt_name`, `redirect` or `disambiguation` |
 | `seed_category` | The category you dug that led to this node |
 
-The array is not ordered. A node reachable from several seeds appears once per
+`data` is not ordered. A node reachable from several seeds appears once per
 seed. Nodes without any synonym are left out. The same documents are written to
 `data/exports/<Seed>_<timestamp>_<id>.json`, one file per seed; `POST /api/v1/export`
 writes that file from the cache alone.
+
+With `"wikidata": true` each document also carries:
+
+| Field | Meaning |
+|---|---|
+| `wikidata_id`, `description` | The page's Wikidata id and its short description on Wikipedia |
+| `is_a[]` | What Wikidata says the page is: "`item_id` is an `instance_of` or a `subclass_of` `id`", each with a `source_url`. `null` means not read: a category, or Wikipedia or Wikidata was down. Empty means no usable fact: Wikidata says nothing, the page is a redirect, or the only facts are about Wikipedia itself |
+| `kind_of_seed[]` | The chain of facts, up to six long, from the page to the seed's subject. Each fact is about its own `item_id`, and only the first is about the page. Empty when the page is the subject itself, `null` when there is no chain |
+| `parents[]` | The categories of this dig the page is filed under, from DBpedia. This never means "is a" |
+
+Single named things (a person, a company, a law, a film) are then not in `data`. The response lists
+them in `left_out`, each with its `kind` and the `is_a` facts the kind comes from. The kinds are person,
+organisation, brand, creative work, publication, place, building, event, law, legal case, fictional
+thing and astronomical object. A kind that makes up a quarter or more of the seed's own pages stays, so
+`Category:Volcanoes_of_Iceland` keeps its volcanoes. A seed with four pages of its own or fewer leaves
+nothing out, because they do not say what it is about.
+
+The split is as good as Wikidata: `Industrial_loan_company` is a type of lender, but Wikidata calls it
+an organisation, so look through `left_out` before you drop it. The export file holds `data` only.
+
+When Wikipedia or Wikidata does not answer, no more pages are left out, `status` is `incomplete` and
+`error` names the seed.
 
 Status codes:
 
@@ -247,7 +275,7 @@ All settings are environment variables.
 | `WIKIPEDIA_USER_AGENT` | `ConceptDigger/2.0 (https://github.com/TalkingDB/ConceptDigger)` | Must include contact details (a URL is enough); Wikipedia answers 403 without them |
 | `WIKIPEDIA_TIMEOUT_SECONDS` | `20` | Read timeout per Wikipedia call |
 | `WIKIPEDIA_MIN_INTERVAL_SECONDS` | `0.2` | Minimum gap between Wikipedia calls |
-| `WIKIPEDIA_MAX_RETRIES` | `3` | Retries on timeouts, 429/502/503/504 and API rate-limit errors |
+| `WIKIPEDIA_MAX_RETRIES` | `3` | Retries on timeouts, 429/502/503/504 and API rate-limit errors. This and the three settings above also apply to Wikidata |
 | `ABSTRACTS_PER_REQUEST` | `1000` | Most pages one `/dig` or `/hydrate-abstracts` call fetches abstracts for (50 Wikipedia calls), so a request stays inside gateway timeouts |
 | `CACHE_FILE_PATH` | `data/graph_cache.json` | Where the graph cache is saved |
 | `PERSIST_INTERVAL_SECONDS` | `30` | Minimum gap between cache writes while hydrating; a dig or hydrate request always writes once at its end. `0` writes after every hydration (slow on deep digs: each write re-serialises the whole graph) |
@@ -340,7 +368,8 @@ concept_digger/
   export.py          JSON file export and cache-only traversal for /export
   hydration.py       SPARQL call counter and hydration of structure, synonyms and abstracts
   sparql_client.py   Async SPARQL client with throttling and retries
-  wikipedia_client.py  Async Wikipedia client for page abstracts
+  wikipedia_client.py  Async client for Wikipedia and Wikidata
+  wikidata_facts.py  What each page is, from Wikidata, for /dig with `wikidata`
   graph_store.py     In-memory graph, JSON cache, de-duplication
   utils.py           Label conversion and name safety checks
   routers/           dig, hydrate, graph, graph_data, health
